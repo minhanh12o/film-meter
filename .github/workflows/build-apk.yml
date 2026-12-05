@@ -24,6 +24,15 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Dùng khoá ký cố định (để cập nhật đè lên bản cũ được)
+        env:
+          KEY_B64: ${{ secrets.SIGNING_KEYSTORE }}
+        run: |
+          if [ -z "$KEY_B64" ]; then echo "CHUA CO SIGNING_KEYSTORE: ban nay khong cap nhat de len ban truoc duoc" | tee -a ci.log; exit 0; fi
+          mkdir -p ~/.android
+          echo "$KEY_B64" | tr -d ' \n\r' | base64 -d > ~/.android/debug.keystore
+          echo "Da dung khoa ky co dinh" | tee -a ci.log
+
       - name: Tạo phần Android
         run: |
           set -o pipefail
