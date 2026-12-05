@@ -52,7 +52,10 @@ jobs:
           flutter test 2>&1 | tee -a ci.log
 
       - name: Đọc số phiên bản
-        run: echo "APP_VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //; s/\.0+.*//; s/+.*//')" >> $GITHUB_ENV
+        run: |
+          V=$(grep '^version' pubspec.yaml | cut -d' ' -f2 | cut -d'+' -f1 | sed 's/\.0$//')
+          echo "APP_VERSION=$V" >> $GITHUB_ENV
+          echo "Phien ban: $V"
 
       - name: Build APK
         run: |
