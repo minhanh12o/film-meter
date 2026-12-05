@@ -10,6 +10,8 @@ import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
+const _modeNames = ['Điểm', 'Vùng giữa', 'Trung bình'];
+
 class MeterScreen extends StatefulWidget {
   const MeterScreen({super.key});
   @override
@@ -89,7 +91,6 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
         _frame = r.jpeg;
         _orientation = r.orientation;
       }
-      // Bỏ qua khung khi camera còn đang tự chỉnh sáng (trừ lần đầu).
       if (!r.reliable && _ema != null && r.note.contains('đang chỉnh')) return;
       final e = _ema;
       final next = e == null || (r.ev100 - e).abs() > 2 ? r.ev100 : e + 0.3 * (r.ev100 - e);
@@ -111,7 +112,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     return r + app.offsetFor(app.source);
   }
 
-  void _measure() {
+  void _hold() {
     HapticFeedback.mediumImpact();
     if (_held) {
       setState(() => _held = false);
@@ -127,11 +128,13 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     if (app.source != Source.manual) setState(() => _held = true);
   }
 
-  void _setMode(int m) {
+  void _cycleMode() {
+    final m = (app.meterMode + 1) % 3;
     app.update((s) => s.meterMode = m);
     setRegion(app.regionX, app.regionY, app.regionSize);
     _ema = null;
     _shown = null;
+    HapticFeedback.selectionClick();
   }
 
   void _tapSpot(double sx, double sy) {
@@ -147,288 +150,219 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     _shown = null;
   }
 
+  Future<void> _pickSource() async {
+    final i = await showModalBottomSheet<int>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text('Đo bằng gì?', style: arch(22, weight: 700, width: 75))),
+          _sourceRow(c, 0, 'Camera sau', 'Đo ánh sáng hắt ra từ chủ thể. Đứng ở chỗ máy ảnh, nhìn khung ngắm và chạm vào chỗ cần đo. '
+              'Chủ thể quá trắng hoặc quá đen sẽ làm lệch số đo.'),
+          _sourceRow(c, 1, 'Cảm biến trước', 'Đo ánh sáng chiếu vào chủ thể bằng cảm biến nhỏ ở mặt trước, cạnh camera selfie. '
+              'Đứng ở chỗ chủ thể, quay mặt trước về phía máy ảnh. Mặt sau điện thoại không có cảm biến này.'),
+          _sourceRow(c, 2, 'Nhập tay', 'Gõ EV hoặc lux từ một máy đo khác.'),
+          const SizedBox(height: 12),
+        ]),
+      ),
+    );
+    if (i == null || i == app.source.index) return;
+    app.update((s) => s.source = Source.values[i]);
+    _restart();
+  }
+
+  Widget _sourceRow(BuildContext c, int i, String title, String body) {
+    final on = app.source.index == i;
+    return InkWell(
+      onTap: () => Navigator.pop(c, i),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: arch(18, weight: on ? 700 : 500)),
+              const SizedBox(height: 4),
+              Text(body, style: arch(14, color: kMuted, height: 1.45)),
+            ]),
+          ),
+          if (on)
+            Padding(
+              padding: const EdgeInsets.only(left: 12, top: 8),
+              child: Container(width: 8, height: 8, decoration: const BoxDecoration(color: kRed, shape: BoxShape.circle)),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _pickIso() async {
+    final i = await pickFromList(context, title: 'ISO của phim', items: [for (final v in isoScale) '$v'], selected: app.isoIndex);
+    if (i != null) app.update((s) => s.isoIndex = i);
+  }
+
+  Future<void> _pickLocked() async {
+    final apPri = app.priority == Priority.aperture;
+    final scale = apPri ? apertureScale(app.step) : shutterScale(app.step);
+    final cur = snapTo(scale, apPri ? app.aperture : app.shutter).index;
+    final i = await pickFromList(
+      context,
+      title: apPri ? 'Khoá khẩu' : 'Khoá tốc độ',
+      items: [for (final v in scale) apPri ? 'f/${_comma(v.label)}' : v.label],
+      selected: cur,
+      footer: TextButton(
+        onPressed: () {
+          Navigator.pop(context);
+          app.update((s) => s.priority = apPri ? Priority.shutter : Priority.aperture);
+        },
+        style: TextButton.styleFrom(foregroundColor: kText, padding: EdgeInsets.zero),
+        child: Text(apPri ? 'Khoá tốc độ thay vì khẩu' : 'Khoá khẩu thay vì tốc độ', style: arch(15, weight: 600).copyWith(decoration: TextDecoration.underline)),
+      ),
+    );
+    if (i == null) return;
+    app.update((s) => apPri ? s.aperture = scale[i].exact : s.shutter = scale[i].exact);
+  }
+
+  Future<void> _pickComp() async {
+    final stop = app.step.stop;
+    final vals = <double>[for (var v = -3.0; v <= 3.0001; v += stop) (v * 6).round() / 6];
+    var cur = 0;
+    for (var i = 0; i < vals.length; i++) {
+      if ((vals[i] - app.comp).abs() < (vals[cur] - app.comp).abs()) cur = i;
+    }
+    final i = await pickFromList(context, title: 'Bù sáng (stop)', items: [for (final v in vals) _comma(formatStops(v))], selected: cur);
+    if (i != null) app.update((s) => s.comp = vals[i]);
+  }
+
+  /// Vuốt dọc trên một cột để tăng / giảm từng nấc.
+  void _nudge(String which, int dir) {
+    HapticFeedback.selectionClick();
+    final stop = app.step.stop;
+    switch (which) {
+      case 'iso':
+        app.update((s) => s.isoIndex = (s.isoIndex + dir).clamp(0, isoScale.length - 1));
+      case 'lock':
+        final apPri = app.priority == Priority.aperture;
+        final scale = apPri ? apertureScale(app.step) : shutterScale(app.step);
+        final i = (snapTo(scale, apPri ? app.aperture : app.shutter).index + dir).clamp(0, scale.length - 1);
+        app.update((s) => apPri ? s.aperture = scale[i].exact : s.shutter = scale[i].exact);
+      case 'comp':
+        app.update((s) => s.comp = (((s.comp + dir * stop) * 6).round() / 6).clamp(-5.0, 5.0));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: app,
       builder: (context, _) {
         final ev = _ev;
-        final cam = app.source == Source.camera;
-        return SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.only(bottom: 24),
-            children: [
-              _header(),
-              _sourceTabs(),
-              const SizedBox(height: 10),
-              if (cam) _cameraBlock(ev) else _gaugeBlock(ev),
-              const SizedBox(height: 14),
-              _controls(),
-              const SizedBox(height: 14),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: SizedBox(
-                  height: 58,
-                  child: FilledButton.icon(
-                    onPressed: (ev == null && !_held) ? null : _measure,
-                    icon: Icon(_held ? Icons.lock_open : Icons.lock_outline),
-                    label: Text(_held ? 'BỎ GIỮ · ĐO LẠI' : 'GIỮ SỐ ĐO NÀY',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 1)),
-                    style: FilledButton.styleFrom(backgroundColor: kAmber, foregroundColor: kBg, shape: const StadiumBorder()),
+        final h = MediaQuery.of(context).size.height;
+        return ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            SizedBox(height: (h * 0.45).clamp(300.0, 440.0), child: _top()),
+            _readout(ev),
+            _values(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: Text('Chạm vào số để chọn, hoặc vuốt lên xuống để đổi từng nấc.', style: arch(13, color: kMuted, height: 1.45)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+              child: Row(children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 56,
+                    child: FilledButton(
+                      onPressed: (ev == null && !_held) ? null : _hold,
+                      style: FilledButton.styleFrom(backgroundColor: kText, foregroundColor: kBg, shape: const StadiumBorder()),
+                      child: Text(_held ? 'Bỏ giữ, đo tiếp' : 'Giữ số đo', style: arch(16, weight: 600, color: kBg)),
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
+                if (app.source == Source.camera) ...[
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 56,
+                    height: 56,
+                    child: OutlinedButton(
+                      onPressed: _cycleMode,
+                      style: OutlinedButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        shape: const CircleBorder(),
+                        side: const BorderSide(color: kText, width: 1.5),
+                        foregroundColor: kText,
+                      ),
+                      child: _ModeIcon(app.meterMode),
+                    ),
+                  ),
+                ],
+              ]),
+            ),
+          ],
         );
       },
     );
   }
 
-  Widget _header() => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Label('Film Meter'),
-              Text('ĐO SÁNG', style: kBig.copyWith(fontSize: 28, letterSpacing: 1)),
-            ]),
-          ),
-          IconButton(
-            onPressed: () => _explain(context),
-            icon: const Icon(Icons.help_outline, color: kMuted, semanticLabel: 'Giải thích các cách đo'),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(99), border: Border.all(color: kLineStrong)),
-            child: Text('ISO ${app.iso}', style: const TextStyle(fontWeight: FontWeight.w600)),
-          ),
-        ]),
-      );
-
-  Widget _sourceTabs() {
-    Widget tab(Source s, IconData icon, String title, String sub) {
-      final on = app.source == s;
-      return Expanded(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          child: Material(
-            color: on ? kRaised : kCard,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: on ? kAmber : kLine)),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () {
-                if (on) return;
-                app.update((st) => st.source = s);
-                _restart();
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-                child: Column(children: [
-                  Icon(icon, color: on ? kAmber : kMuted, size: 22),
-                  const SizedBox(height: 4),
-                  Text(title, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: on ? kText : kMuted)),
-                  Text(sub, textAlign: TextAlign.center, style: const TextStyle(fontSize: 10.5, color: kMuted)),
-                ]),
-              ),
-            ),
-          ),
+  Widget _top() {
+    final pillRow = Row(children: [
+        _Pill(text: _sourceName(), bold: true, onTap: _pickSource),
+        const Spacer(),
+        if (_held) const _Pill(text: 'Đang giữ', dot: true),
+        if (_held) const SizedBox(width: 6),
+        if (app.source == Source.camera) _Pill(text: _modeNames[app.meterMode], onTap: _cycleMode),
+      ]);
+    final top = MediaQuery.of(context).padding.top;
+    final pills = Positioned(top: top + 12, left: 16, right: 16, child: pillRow);
+    if (app.source == Source.camera) {
+      return Stack(fit: StackFit.expand, children: [
+        Viewfinder(
+          jpeg: _frame,
+          orientation: _orientation,
+          mode: app.meterMode,
+          spotX: app.spotX,
+          spotY: app.spotY,
+          held: _held,
+          onTap: _tapSpot,
         ),
-      );
+        pills,
+      ]);
     }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 17),
-      child: Row(children: [
-        tab(Source.camera, Icons.photo_camera_back_outlined, 'Camera sau', 'đo phản xạ · có khung ngắm'),
-        tab(Source.sensor, Icons.light_mode_outlined, 'Cảm biến trước', 'đo ánh sáng tới'),
-        tab(Source.manual, Icons.edit_outlined, 'Nhập tay', 'EV hoặc lux'),
-      ]),
-    );
-  }
-
-  /// Camera: khung ngắm bên trái, kết quả bên phải.
-  Widget _cameraBlock(double? ev) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Column(children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-            flex: 11,
-            child: Viewfinder(
-              jpeg: _frame,
-              orientation: _orientation,
-              mode: app.meterMode,
-              spotX: app.spotX,
-              spotY: app.spotY,
-              held: _held,
-              onTap: _tapSpot,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(flex: 8, child: _readout(ev, compact: true)),
-        ]),
-        const SizedBox(height: 10),
-        ChoiceRow<int>(
-          values: const [0, 1, 2],
-          selected: app.meterMode,
-          label: (m) => m == 0 ? 'Điểm' : (m == 1 ? 'Vùng giữa' : 'Trung bình'),
-          onChanged: _setMode,
-        ),
-        const SizedBox(height: 6),
-        Text(
-          app.meterMode == 0
-              ? 'Chạm vào khung ngắm để chọn điểm cần đo (vòng tròn cam). Nên đặt vào vùng xám trung tính: da mặt, cỏ, đường nhựa.'
-              : (app.meterMode == 1 ? 'Đo khung vuông cam ở giữa (≈ 30% khung hình).' : 'Đo trung bình cả khung hình.'),
-          style: const TextStyle(color: kMuted, fontSize: 12),
-        ),
-      ]),
-    );
-  }
-
-  Widget _gaugeBlock(double? ev) {
-    final sensor = app.source == Source.sensor;
-    return Column(children: [
-      if (sensor)
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20),
-          child: Box(
-            child: Row(children: [
-              Icon(Icons.smartphone, color: kAmber, size: 34),
-              SizedBox(width: 12),
+    if (app.source == Source.sensor) {
+      final lux = _live?.lux;
+      return Container(
+        color: kCard,
+        padding: EdgeInsets.fromLTRB(16, top + 12, 20, 20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            pillRow,
+            const SizedBox(height: 16),
+            Label(_held ? 'Ánh sáng tới (đã giữ)' : 'Ánh sáng tới'),
+            Text(lux == null ? '—' : '${lux >= 100 ? lux.round() : lux.toStringAsFixed(1)} lux', style: arch(56, weight: 700, width: 62)),
+            const Spacer(),
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              const _PhoneFront(),
+              const SizedBox(width: 16),
               Expanded(
                 child: Text(
-                  'Cảm biến ánh sáng nằm ở MẶT TRƯỚC (cạnh camera selfie / loa thoại). '
-                  'Đứng ở chỗ chủ thể, quay mặt trước điện thoại về phía máy ảnh. Không cần nhìn màn hình khi đo.',
-                  style: TextStyle(fontSize: 12.5, height: 1.4),
+                  'Cảm biến nằm ở mặt trước, cạnh camera selfie. Đứng ở chỗ chủ thể và quay mặt trước điện thoại về phía máy ảnh.',
+                  style: arch(14, height: 1.45),
                 ),
               ),
             ]),
-          ),
-        ),
-      if (!sensor) _manualInputs(),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text(_held ? 'ĐÃ GIỮ SỐ ĐO' : (sensor ? 'ĐO TRỰC TIẾP' : 'NHẬP TAY'), style: kMono.copyWith(color: _held ? kAmber : kMuted)),
-          Text(ev == null ? 'EV —' : 'EV100 ${ev.toStringAsFixed(1)} · ${_lux(ev)} lux', style: kMono.copyWith(color: kAmber)),
-        ]),
-      ),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Gauge(ev: ev)),
-      _readout(ev),
-    ]);
-  }
-
-  String _lux(double ev) {
-    final l = Exposure.luxFromEv100(ev);
-    return l >= 100 ? l.round().toString() : l.toStringAsFixed(1);
-  }
-
-  Widget _readout(double? ev, {bool compact = false}) {
-    String big = '—';
-    String sub = '';
-    Color subColor = kMuted;
-    String? warn;
-    if (ev != null) {
-      final evs = Exposure.evSettings(ev, app.iso.toDouble(), comp: app.comp, nd: app.nd);
-      if (app.priority == Priority.aperture) {
-        final t = Exposure.shutterFor(evs, app.aperture);
-        if (t > 32) {
-          big = formatLong(t);
-          sub = 'Phơi Bulb';
-        } else {
-          final sn = snapTo(shutterScale(app.step), t);
-          big = sn.value.label;
-          if (sn.below) warn = 'Dư sáng: khép khẩu hoặc thêm ND';
-        }
-        if (t > 1) {
-          sub = 'Bù tương hỗ: ${formatLong(Exposure.reciprocity(t, app.reciprocityP))}';
-          subColor = kWarn;
-        }
-      } else {
-        final sn = snapTo(apertureScale(app.step), Exposure.apertureFor(evs, app.shutter));
-        big = 'f/${sn.value.label}';
-        if (sn.below) warn = 'Thiếu sáng: giảm tốc độ';
-        if (sn.above) warn = 'Dư sáng: tăng tốc độ hoặc thêm ND';
-      }
+          ]),
+      );
     }
-    final cam = app.source == Source.camera;
-    final note = _error ?? ((_live != null && !_held && app.source != Source.manual) ? _live!.note : '');
-    final bad = _error != null || (_live != null && !_live!.reliable && !_held && app.source != Source.manual);
-    final fixed = app.priority == Priority.aperture
-        ? 'ở f/${snapTo(apertureScale(app.step), app.aperture).value.label}'
-        : 'ở ${snapTo(shutterScale(app.step), app.shutter).value.label}';
-    return Column(
-      crossAxisAlignment: compact ? CrossAxisAlignment.start : CrossAxisAlignment.center,
-      children: [
-        if (compact) Text(_held ? 'ĐÃ GIỮ' : 'TRỰC TIẾP', style: kMono.copyWith(color: _held ? kAmber : kMuted)),
-        Label(app.priority == Priority.aperture ? 'Tốc độ' : 'Khẩu độ'),
-        FittedBox(fit: BoxFit.scaleDown, child: Text(big, style: kBig.copyWith(fontSize: compact ? 54 : 68))),
-        Text(fixed, style: const TextStyle(color: kMuted, fontSize: 12)),
-        if (cam && ev != null) ...[
-          const SizedBox(height: 6),
-          Text('EV100 ${ev.toStringAsFixed(1)}', style: kMono.copyWith(color: kAmber)),
-        ],
-        if (sub.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(sub, style: TextStyle(color: subColor, fontSize: 12, fontWeight: FontWeight.w600))),
-        if (warn != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(warn, style: const TextStyle(color: kWarn, fontSize: 12))),
-        if (note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(note, style: TextStyle(color: bad ? kWarn : kMuted, fontSize: 12))),
-      ],
-    );
-  }
-
-  Widget _controls() {
-    final apScale = apertureScale(app.step);
-    final ssScale = shutterScale(app.step);
-    final apIdx = snapTo(apScale, app.aperture).index;
-    final ssIdx = snapTo(ssScale, app.shutter).index;
-    final apPri = app.priority == Priority.aperture;
-    final stop = app.step.stop;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Row(children: [
-        Expanded(
-          child: StepperBox(
-            label: 'ISO',
-            value: '${app.iso}',
-            onMinus: app.isoIndex > 0 ? () => app.update((s) => s.isoIndex--) : null,
-            onPlus: app.isoIndex < isoScale.length - 1 ? () => app.update((s) => s.isoIndex++) : null,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: StepperBox(
-            label: apPri ? 'Khẩu · khoá' : 'Tốc độ · khoá',
-            highlight: true,
-            value: apPri ? 'f/${apScale[apIdx].label}' : ssScale[ssIdx].label,
-            onTap: () => app.update((s) => s.priority = apPri ? Priority.shutter : Priority.aperture),
-            onMinus: apPri
-                ? (apIdx > 0 ? () => app.update((s) => s.aperture = apScale[apIdx - 1].exact) : null)
-                : (ssIdx > 0 ? () => app.update((s) => s.shutter = ssScale[ssIdx - 1].exact) : null),
-            onPlus: apPri
-                ? (apIdx < apScale.length - 1 ? () => app.update((s) => s.aperture = apScale[apIdx + 1].exact) : null)
-                : (ssIdx < ssScale.length - 1 ? () => app.update((s) => s.shutter = ssScale[ssIdx + 1].exact) : null),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: StepperBox(
-            label: 'Bù sáng',
-            value: formatStops(app.comp),
-            onMinus: app.comp > -5 ? () => app.update((s) => s.comp = ((s.comp - stop) * 6).round() / 6) : null,
-            onPlus: app.comp < 5 ? () => app.update((s) => s.comp = ((s.comp + stop) * 6).round() / 6) : null,
-          ),
-        ),
-      ]),
-    );
-  }
-
-  Widget _manualInputs() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
-      child: Row(children: [
-        Expanded(
-          child: TextField(
+    return Container(
+      color: kCard,
+      padding: EdgeInsets.fromLTRB(16, top + 12, 20, 0),
+      child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          pillRow,
+          const SizedBox(height: 16),
+          const Label('Gõ số đo từ máy đo khác'),
+          const SizedBox(height: 8),
+          TextField(
             controller: _evCtl,
+            style: arch(44, weight: 700, width: 75),
             keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
             decoration: const InputDecoration(labelText: 'EV100'),
             onChanged: (v) {
@@ -439,11 +373,10 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
               }
             },
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: TextField(
+          const SizedBox(height: 8),
+          TextField(
             controller: _luxCtl,
+            style: arch(24, weight: 500, width: 75),
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(labelText: 'hoặc lux'),
             onChanged: (v) {
@@ -455,75 +388,215 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
               }
             },
           ),
-        ),
+          const SizedBox(height: 16),
+        ])),
+    );
+  }
+
+  String _sourceName() => app.source == Source.camera ? 'Camera sau' : (app.source == Source.sensor ? 'Cảm biến trước' : 'Nhập tay');
+
+  Widget _readout(double? ev) {
+    String big = '—';
+    String? sub;
+    String? warn;
+    final apPri = app.priority == Priority.aperture;
+    if (ev != null) {
+      final evs = Exposure.evSettings(ev, app.iso.toDouble(), comp: app.comp, nd: app.nd);
+      if (apPri) {
+        final t = Exposure.shutterFor(evs, app.aperture);
+        if (t > 32) {
+          big = formatLong(t);
+          sub = 'Phơi Bulb';
+        } else {
+          final sn = snapTo(shutterScale(app.step), t);
+          big = sn.value.label;
+          if (sn.below) warn = 'Dư sáng: không có tốc độ đủ nhanh. Khép khẩu hoặc dùng kính ND.';
+        }
+        if (t > 1) sub = 'Bù tương hỗ: phơi ${formatLong(Exposure.reciprocity(t, app.reciprocityP))}';
+      } else {
+        final sn = snapTo(apertureScale(app.step), Exposure.apertureFor(evs, app.shutter));
+        big = 'f/${_comma(sn.value.label)}';
+        if (sn.below) warn = 'Thiếu sáng: cần khẩu lớn hơn f/1. Giảm tốc độ.';
+        if (sn.above) warn = 'Dư sáng: cần khép hơn f/32. Tăng tốc độ hoặc dùng kính ND.';
+      }
+    }
+    final live = _live;
+    final note = _error ?? ((live != null && !_held && app.source != Source.manual) ? live.note : '');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Label(apPri ? 'Tốc độ' : 'Khẩu'),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(big, style: arch(112, weight: 700, width: 62, height: 0.9).copyWith(letterSpacing: -2)),
+              ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6, left: 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              const Label('EV'),
+              Text(ev == null ? '—' : _comma(ev.toStringAsFixed(1)), style: arch(30, weight: 600, width: 75)),
+            ]),
+          ),
+        ]),
+        if (sub != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(sub, style: arch(14, weight: 600))),
+        if (warn != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(warn, style: arch(14, color: kWarn))),
+        if (note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(note, style: arch(14, color: _error != null ? kWarn : kMuted))),
+      ]),
+    );
+  }
+
+  Widget _values() {
+    final apPri = app.priority == Priority.aperture;
+    final lockLabel = apPri ? 'f/${_comma(snapTo(apertureScale(app.step), app.aperture).value.label)}' : snapTo(shutterScale(app.step), app.shutter).value.label;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+      child: Row(children: [
+        Expanded(child: _ValueColumn(label: 'ISO', value: '${app.iso}', onTap: _pickIso, onStep: (d) => _nudge('iso', d))),
+        Expanded(child: _ValueColumn(label: apPri ? 'Khẩu (khoá)' : 'Tốc độ (khoá)', value: lockLabel, onTap: _pickLocked, onStep: (d) => _nudge('lock', d))),
+        Expanded(child: _ValueColumn(label: 'Bù sáng', value: _comma(formatStops(app.comp)), onTap: _pickComp, onStep: (d) => _nudge('comp', d))),
       ]),
     );
   }
 }
 
-void _explain(BuildContext context) {
-  showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: kCard,
-    isScrollControlled: true,
-    builder: (c) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('3 CÁCH ĐO KHÁC NHAU THẾ NÀO?', style: kBig.copyWith(fontSize: 22)),
-          const SizedBox(height: 14),
-          const _Explain(
-            icon: Icons.photo_camera_back_outlined,
-            title: 'Camera sau — đo phản xạ',
-            body: 'Đo ánh sáng HẮT RA từ chủ thể, giống máy đo trong thân máy ảnh. Bạn đứng ở chỗ máy ảnh, '
-                'hướng camera sau vào cảnh và nhìn khung ngắm để chọn đúng chỗ cần đo. Nhanh, tiện, đo điểm được từ xa. '
-                'Lưu ý: chủ thể quá trắng (áo trắng, tường trắng) hoặc quá đen sẽ làm số đo lệch — hãy đo vào vùng xám trung tính.',
-          ),
-          const _Explain(
-            icon: Icons.light_mode_outlined,
-            title: 'Cảm biến trước — đo ánh sáng tới',
-            body: 'Đo ánh sáng CHIẾU VÀO chủ thể bằng cảm biến nhỏ ở mặt trước (thứ giúp điện thoại tự chỉnh độ sáng màn hình). '
-                'Bạn đứng ở chỗ chủ thể, quay mặt trước về phía máy ảnh. Không bị đánh lừa bởi màu áo hay nền, '
-                'nhưng không có khung ngắm và phải đi tới chỗ chủ thể. Mặt sau điện thoại không có cảm biến này — '
-                'muốn đo từ phía sau thì dùng Camera sau.',
-          ),
-          const _Explain(
-            icon: Icons.edit_outlined,
-            title: 'Nhập tay',
-            body: 'Gõ EV hoặc lux từ một máy đo khác, app tính khẩu và tốc độ cho ISO của bạn.',
-          ),
-          const SizedBox(height: 6),
-          const Text('Mỗi điện thoại lệch một chút: làm vài lần thử ở tab Hiệu chỉnh để app tự bù.',
-              style: TextStyle(color: kMuted, fontSize: 12)),
-        ]),
-      ),
-    ),
-  );
-}
+String _comma(String s) => s.replaceAll('.', ',');
 
-class _Explain extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String body;
-  const _Explain({required this.icon, required this.title, required this.body});
+class _ValueColumn extends StatefulWidget {
+  final String label;
+  final String value;
+  final VoidCallback onTap;
+  final void Function(int dir) onStep;
+  const _ValueColumn({required this.label, required this.value, required this.onTap, required this.onStep});
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 14),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: kAmber),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-              const SizedBox(height: 4),
-              Text(body, style: const TextStyle(color: kMuted, fontSize: 13, height: 1.45)),
-            ]),
-          ),
-        ]),
-      );
+  State<_ValueColumn> createState() => _ValueColumnState();
 }
 
-/// Khung ngắm từ camera sau, có vùng đo vẽ chồng lên. Chạm để chọn điểm đo.
+class _ValueColumnState extends State<_ValueColumn> {
+  double _acc = 0;
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: '${widget.label} ${widget.value}. Chạm để chọn.',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onVerticalDragStart: (_) => _acc = 0,
+        onVerticalDragUpdate: (d) {
+          _acc += d.delta.dy;
+          while (_acc <= -22) {
+            _acc += 22;
+            widget.onStep(1);
+          }
+          while (_acc >= 22) {
+            _acc -= 22;
+            widget.onStep(-1);
+          }
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 64),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Label(widget.label),
+            const SizedBox(height: 2),
+            Text(widget.value, style: arch(30, weight: 600, width: 75)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  final String text;
+  final bool bold;
+  final bool dot;
+  final VoidCallback? onTap;
+  const _Pill({required this.text, this.bold = false, this.dot = false, this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final body = Container(
+      constraints: const BoxConstraints(minHeight: 36),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(color: kBg, borderRadius: BorderRadius.circular(20), boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 1)]),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (dot) Container(width: 7, height: 7, margin: const EdgeInsets.only(right: 6), decoration: const BoxDecoration(color: kRed, shape: BoxShape.circle)),
+        Text(text, style: arch(14, weight: bold ? 600 : 400)),
+        if (onTap != null && bold) const Padding(padding: EdgeInsets.only(left: 2), child: Icon(Icons.expand_more, size: 18, color: kText)),
+      ]),
+    );
+    if (onTap == null) return body;
+    return GestureDetector(onTap: onTap, child: body);
+  }
+}
+
+class _ModeIcon extends StatelessWidget {
+  final int mode;
+  const _ModeIcon(this.mode);
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 22,
+      height: 22,
+      child: CustomPaint(painter: _ModeIconPainter(mode), semanticsLabel: 'Đổi kiểu đo, đang là ${_modeNames[mode]}'),
+    );
+  }
+}
+
+class _ModeIconPainter extends CustomPainter {
+  final int mode;
+  _ModeIconPainter(this.mode);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final p = Paint()
+      ..color = kText
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    final c = Offset(s.width / 2, s.height / 2);
+    if (mode == 2) {
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(1, 3, s.width - 2, s.height - 6), const Radius.circular(3)), p);
+    } else if (mode == 1) {
+      canvas.drawRect(Rect.fromCenter(center: c, width: 12, height: 12), p);
+      canvas.drawCircle(c, 10, p..strokeWidth = 1.2);
+    } else {
+      canvas.drawCircle(c, 9, p);
+      canvas.drawCircle(c, 2.5, Paint()..color = kRed);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ModeIconPainter o) => o.mode != mode;
+}
+
+class _PhoneFront extends StatelessWidget {
+  const _PhoneFront();
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 44,
+      height: 78,
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(9), border: Border.all(color: kText, width: 2)),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(width: 6, height: 6, decoration: const BoxDecoration(color: kRed, shape: BoxShape.circle)),
+            const SizedBox(width: 4),
+            Container(width: 12, height: 3, decoration: BoxDecoration(color: kText, borderRadius: BorderRadius.circular(2))),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Khung ngắm tràn mép (cắt cho đầy khung). Chạm để chọn điểm đo.
 class Viewfinder extends StatelessWidget {
   final Uint8List? jpeg;
   final int orientation; // độ cần xoay ảnh theo chiều kim đồng hồ
@@ -545,7 +618,6 @@ class Viewfinder extends StatelessWidget {
 
   int get _q => ((orientation ~/ 90) % 4 + 4) % 4;
 
-  /// Từ toạ độ trên màn hình (u, v) sang toạ độ ảnh cảm biến.
   (double, double) _toSensor(double u, double v) {
     switch (_q) {
       case 1:
@@ -574,46 +646,44 @@ class Viewfinder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final portrait = _q.isOdd;
-    return AspectRatio(
-      aspectRatio: portrait ? 3 / 4 : 4 / 3,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: LayoutBuilder(builder: (c, b) {
-          final w = b.maxWidth;
-          final h = b.maxHeight;
-          final size = mode == 0 ? 0.1 : (mode == 1 ? 0.3 : 1.0);
-          final (cu, cv) = mode == 0 ? _toScreen(spotX, spotY) : (0.5, 0.5);
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (d) {
-              final (sx, sy) = _toSensor(
-                (d.localPosition.dx / w).clamp(0.0, 1.0).toDouble(),
-                (d.localPosition.dy / h).clamp(0.0, 1.0).toDouble(),
-              );
-              onTap(sx, sy);
-            },
-            child: Stack(fit: StackFit.expand, children: [
-              Container(color: const Color(0xFF2A241D)),
-              if (jpeg != null)
-                RotatedBox(quarterTurns: _q, child: Image.memory(jpeg!, gaplessPlayback: true, fit: BoxFit.fill))
-              else
-                const Center(child: Text('Đang mở camera sau…', style: TextStyle(color: kMuted, fontSize: 12))),
-              CustomPaint(painter: _FinderPainter(cu * w, cv * h, size, mode, held)),
-              if (held)
-                Positioned(
-                  top: 8,
-                  left: 8,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(color: kBg, borderRadius: BorderRadius.circular(6)),
-                    child: Text('AE-L', style: kMono.copyWith(color: kAmber)),
-                  ),
-                ),
-            ]),
-          );
-        }),
-      ),
+    final aspect = _q.isOdd ? 3 / 4 : 4 / 3; // rộng / cao của ảnh sau khi xoay
+    return ClipRect(
+      child: LayoutBuilder(builder: (c, b) {
+        final w = b.maxWidth;
+        final h = b.maxHeight;
+        // Ảnh phủ kín khung (cắt phần thừa), giữ đúng tỉ lệ.
+        final dw = w / h > aspect ? w : h * aspect;
+        final dh = w / h > aspect ? w / aspect : h;
+        final ox = (w - dw) / 2;
+        final oy = (h - dh) / 2;
+        final size = mode == 0 ? 0.1 : (mode == 1 ? 0.3 : 1.0);
+        final (cu, cv) = mode == 0 ? _toScreen(spotX, spotY) : (0.5, 0.5);
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) {
+            final u = ((d.localPosition.dx - ox) / dw).clamp(0.0, 1.0).toDouble();
+            final v = ((d.localPosition.dy - oy) / dh).clamp(0.0, 1.0).toDouble();
+            final (sx, sy) = _toSensor(u, v);
+            onTap(sx, sy);
+          },
+          child: Stack(children: [
+            Positioned.fill(child: Container(color: const Color(0xFF1A1A1A))),
+            if (jpeg != null)
+              Positioned(
+                left: ox,
+                top: oy,
+                width: dw,
+                height: dh,
+                child: RotatedBox(quarterTurns: _q, child: Image.memory(jpeg!, gaplessPlayback: true, fit: BoxFit.fill)),
+              )
+            else
+              Center(child: Text('Đang mở camera sau…', style: arch(14, color: const Color(0xFFBBBBBB)))),
+            Positioned.fill(
+              child: CustomPaint(painter: _FinderPainter(ox + cu * dw, oy + cv * dh, size * dw, size * dh, mode, held)),
+            ),
+          ]),
+        );
+      }),
     );
   }
 }
@@ -621,39 +691,37 @@ class Viewfinder extends StatelessWidget {
 class _FinderPainter extends CustomPainter {
   final double cx;
   final double cy;
-  final double frac;
+  final double rw;
+  final double rh;
   final int mode;
   final bool held;
-  _FinderPainter(this.cx, this.cy, this.frac, this.mode, this.held);
+  _FinderPainter(this.cx, this.cy, this.rw, this.rh, this.mode, this.held);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final corner = Paint()
-      ..color = kText
+    if (mode == 2) return;
+    final shadow = Paint()
+      ..color = const Color(0x40000000)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5;
+    final ring = Paint()
+      ..color = const Color(0xFFFFFFFF)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2;
-    const l = 16.0;
-    const m = 8.0;
-    final w = size.width;
-    final h = size.height;
-    canvas.drawPath(Path()..moveTo(m, m + l)..lineTo(m, m)..lineTo(m + l, m), corner);
-    canvas.drawPath(Path()..moveTo(w - m - l, m)..lineTo(w - m, m)..lineTo(w - m, m + l), corner);
-    canvas.drawPath(Path()..moveTo(m, h - m - l)..lineTo(m, h - m)..lineTo(m + l, h - m), corner);
-    canvas.drawPath(Path()..moveTo(w - m - l, h - m)..lineTo(w - m, h - m)..lineTo(w - m, h - m - l), corner);
-    if (mode == 2) return;
-    final p = Paint()
-      ..color = held ? kRed : kAmber
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5;
+    final c = Offset(cx, cy);
     if (mode == 0) {
-      final r = (w < h ? w : h) * 0.1;
-      canvas.drawCircle(Offset(cx, cy), r, p);
-      canvas.drawCircle(Offset(cx, cy), 3, Paint()..color = held ? kRed : kAmber);
+      final r = (rw < rh ? rw : rh) * 0.9;
+      canvas.drawCircle(c, r, shadow);
+      canvas.drawCircle(c, r, ring);
+      canvas.drawCircle(c, 3.5, Paint()..color = kRed);
     } else {
-      canvas.drawRect(Rect.fromCenter(center: Offset(cx, cy), width: w * frac, height: h * frac), p);
+      final rect = Rect.fromCenter(center: c, width: rw, height: rh);
+      canvas.drawRect(rect, shadow);
+      canvas.drawRect(rect, ring);
     }
+    if (held) canvas.drawCircle(c, 3.5, Paint()..color = kRed);
   }
 
   @override
-  bool shouldRepaint(_FinderPainter o) => o.cx != cx || o.cy != cy || o.frac != frac || o.mode != mode || o.held != held;
+  bool shouldRepaint(_FinderPainter o) => o.cx != cx || o.cy != cy || o.rw != rw || o.rh != rh || o.mode != mode || o.held != held;
 }

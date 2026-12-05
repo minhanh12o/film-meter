@@ -1,55 +1,73 @@
+import 'dart:ui' show FontVariation;
+
 import 'package:flutter/material.dart';
 
-const kBg = Color(0xFF12100E);
-const kCard = Color(0xFF1C1915);
-const kRaised = Color(0xFF241E16);
-const kLine = Color(0xFF2E2924);
-const kLineStrong = Color(0xFF3A332B);
-const kText = Color(0xFFF2EADF);
-const kMuted = Color(0xFFA89C8C);
-const kAmber = Color(0xFFF0A43A);
-const kRed = Color(0xFFE0503A);
-const kWarn = Color(0xFFFF8A73);
-const kOk = Color(0xFF7FD1A3);
+// Hướng B · Tối giản Thuỵ Sĩ: nền trắng, chữ đen, một chấm đỏ duy nhất.
+const kBg = Color(0xFFFFFFFF);
+const kCard = Color(0xFFF4F4F4);
+const kRaised = Color(0xFFF4F4F4);
+const kLine = Color(0xFFE6E6E6);
+const kLineStrong = Color(0xFFCFCFCF);
+const kText = Color(0xFF000000);
+const kMuted = Color(0xFF6B6B6B);
+const kAmber = Color(0xFF000000); // màu nhấn chính = đen
+const kRed = Color(0xFFE4002B); // chấm đỏ: điểm đo, trạng thái đang giữ
+const kWarn = Color(0xFFC8102E);
+const kOk = Color(0xFF1E7B34);
 
-const kMono = TextStyle(fontFamily: 'monospace', letterSpacing: 1.5, fontSize: 11, color: kMuted);
-const kBig = TextStyle(fontFamily: 'Anton', color: kText, height: 1.05);
+/// Archivo có trục độ rộng (wdth 62–125) và độ đậm (wght 100–900).
+TextStyle arch(double size, {double weight = 400, double width = 100, Color color = kText, double? height}) => TextStyle(
+      fontFamily: 'Archivo',
+      fontSize: size,
+      height: height,
+      color: color,
+      fontWeight: _w(weight),
+      fontVariations: [FontVariation('wght', weight), FontVariation('wdth', width)],
+    );
+
+FontWeight _w(double w) {
+  final i = ((w / 100).round() - 1).clamp(0, 8);
+  return FontWeight.values[i];
+}
+
+final kMono = arch(13, color: kMuted);
+final kBig = arch(40, weight: 700, width: 62, height: 0.95);
 
 ThemeData buildTheme() {
   final base = ThemeData(
     useMaterial3: true,
-    brightness: Brightness.dark,
-    colorScheme: const ColorScheme.dark(
-      primary: kAmber,
+    brightness: Brightness.light,
+    fontFamily: 'Archivo',
+    colorScheme: const ColorScheme.light(
+      primary: kText,
       onPrimary: kBg,
-      secondary: kAmber,
-      surface: kCard,
+      secondary: kText,
+      surface: kBg,
       onSurface: kText,
       error: kWarn,
     ),
     scaffoldBackgroundColor: kBg,
+    splashFactory: NoSplash.splashFactory,
   );
   return base.copyWith(
-    appBarTheme: const AppBarTheme(
+    appBarTheme: AppBarTheme(
       backgroundColor: kBg,
       foregroundColor: kText,
       elevation: 0,
       scrolledUnderElevation: 0,
-      titleTextStyle: TextStyle(fontFamily: 'Anton', fontSize: 24, letterSpacing: 1, color: kText),
-    ),
-    navigationBarTheme: const NavigationBarThemeData(
-      backgroundColor: Color(0xFF171411),
-      indicatorColor: kRaised,
-      labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12, color: kText)),
+      centerTitle: false,
+      titleTextStyle: arch(22, weight: 700, width: 75),
     ),
     inputDecorationTheme: const InputDecorationTheme(
-      filled: true,
-      fillColor: kCard,
-      border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12)), borderSide: BorderSide(color: kLineStrong)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12)), borderSide: BorderSide(color: kLineStrong)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12)), borderSide: BorderSide(color: kAmber)),
+      filled: false,
+      border: UnderlineInputBorder(borderSide: BorderSide(color: kLineStrong)),
+      enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: kLineStrong)),
+      focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: kText, width: 2)),
       labelStyle: TextStyle(color: kMuted),
     ),
-    snackBarTheme: const SnackBarThemeData(backgroundColor: kRaised, contentTextStyle: TextStyle(color: kText)),
+    snackBarTheme: const SnackBarThemeData(backgroundColor: kText, contentTextStyle: TextStyle(color: kBg)),
+    dialogTheme: const DialogThemeData(backgroundColor: kBg),
+    bottomSheetTheme: const BottomSheetThemeData(backgroundColor: kBg, showDragHandle: true),
+    sliderTheme: const SliderThemeData(activeTrackColor: kText, thumbColor: kText, inactiveTrackColor: kLine),
   );
 }

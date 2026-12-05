@@ -8,7 +8,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Phiên bản hiển thị (đổi khi ra bản mới: 0.1 → 0.2 …).
-const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.2');
+const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.3');
 
 /// Số bản do GitHub Actions gắn khi build.
 const kBuild = int.fromEnvironment('BUILD', defaultValue: 0);
@@ -116,7 +116,7 @@ class _UpdateTileState extends State<UpdateTile> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Label('Phiên bản'),
         const SizedBox(height: 4),
-        Text('Film Meter $kVersion · bản $kBuild', style: const TextStyle(fontWeight: FontWeight.w600)),
+        Text('Film Meter $kVersion, bản $kBuild', style: const TextStyle(fontWeight: FontWeight.w600)),
         if (_msg.isNotEmpty) Text(_msg, style: const TextStyle(color: kMuted, fontSize: 12)),
         const SizedBox(height: 8),
         OutlinedButton(onPressed: _busy ? null : _check, child: Text(_busy ? 'Đang kiểm tra…' : 'Kiểm tra bản mới')),

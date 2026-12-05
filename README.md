@@ -6,7 +6,13 @@ Máy đo sáng cho máy ảnh phim và máy quay phim, chạy trên Android. Gia
 
 Mỗi lần có code mới trên nhánh `main`, GitHub tự build. File `FilmMeter-<số>.apk` nằm ở mục **Releases**: tải về điện thoại, mở để cài (cho phép "cài ứng dụng không rõ nguồn gốc" nếu máy hỏi). Khi có bản mới, app tự báo lúc mở.
 
-## Bản 0.2 (mới)
+## Bản 0.3 (mới)
+
+- Giao diện mới theo hướng tối giản Thuỵ Sĩ: nền trắng, chữ đen, khung ngắm tràn mép, tốc độ hiện số thật to, chấm đỏ đánh dấu điểm đo.
+- Chạm vào ISO / khẩu / bù sáng để chọn trong danh sách, hoặc vuốt lên xuống để đổi từng nấc.
+- Font Archivo (OFL) đi kèm app.
+
+## Bản 0.2
 
 - **Khung ngắm camera sau:** thấy rõ đang đo chỗ nào. Ba kiểu đo: Điểm (chạm vào khung để chọn), Vùng giữa, Trung bình.
 - **Số đo không còn nhảy liên tục:** làm mượt và chỉ đổi khi ánh sáng đổi thật.

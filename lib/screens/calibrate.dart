@@ -69,8 +69,7 @@ class _CalibrateScreenState extends State<CalibrateScreen> {
         final off = _src == 'camera' ? app.offsetCamera : app.offsetSensor;
         return SafeArea(
           child: ListView(padding: const EdgeInsets.all(20), children: [
-            const Label('Film Meter'),
-            Text('HIỆU CHỈNH', style: kBig.copyWith(fontSize: 28)),
+            Text('Hiệu chỉnh', style: arch(34, weight: 700, width: 75)),
             const SizedBox(height: 6),
             const Text(
                 'Mỗi điện thoại lệch một chút. Đo cùng một cảnh bằng app và bằng máy đo chuẩn (máy đo sáng rời, hoặc máy ảnh có đo sáng tốt), '
@@ -109,7 +108,7 @@ class _CalibrateScreenState extends State<CalibrateScreen> {
                 ]),
                 if (st.n > 0 && st.n < 10)
                   const Text('Cần ít nhất 10 lần thử ở nhiều mức sáng khác nhau để kết luận.', style: TextStyle(color: kMuted, fontSize: 12)),
-                if (pass) const Text('Đạt mục tiêu ✓', style: TextStyle(color: kOk, fontWeight: FontWeight.w700)),
+                if (pass) const Text('Đạt mục tiêu', style: TextStyle(color: kOk, fontWeight: FontWeight.w700)),
               ]),
             ),
             const SizedBox(height: 12),
@@ -172,7 +171,7 @@ class _CalibrateScreenState extends State<CalibrateScreen> {
               child: FilledButton(
                 onPressed: _add,
                 style: FilledButton.styleFrom(backgroundColor: kAmber, foregroundColor: kBg, shape: const StadiumBorder()),
-                child: const Text('THÊM LẦN THỬ', style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1)),
+                child: const Text('Thêm lần thử', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
               ),
             ),
             if (app.testsFor(_src).isNotEmpty) ...[

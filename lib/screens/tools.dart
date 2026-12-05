@@ -13,42 +13,32 @@ class ToolsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget tile(IconData icon, String title, String sub, Widget page) => Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Material(
-            color: kCard,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: kLine)),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => page)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(children: [
-                  Icon(icon, color: kAmber, size: 28),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 2),
-                      Text(sub, style: const TextStyle(color: kMuted, fontSize: 13)),
-                    ]),
-                  ),
-                  const Icon(Icons.chevron_right, color: kMuted),
+    Widget tile(IconData icon, String title, String sub, Widget page) => InkWell(
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => page)),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: kLine))),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: arch(22, weight: 600, width: 75)),
+                  const SizedBox(height: 4),
+                  Text(sub, style: arch(14, color: kMuted)),
                 ]),
               ),
-            ),
+              const Icon(Icons.arrow_forward, color: kText, size: 20),
+            ]),
           ),
         );
     return SafeArea(
       child: ListView(padding: const EdgeInsets.all(20), children: [
-        const Label('Film Meter'),
-        Text('CÔNG CỤ', style: kBig.copyWith(fontSize: 28)),
+        Text('Công cụ', style: arch(34, weight: 700, width: 75)),
         const SizedBox(height: 16),
-        tile(Icons.videocam_outlined, 'Máy quay phim', 'Khung hình/giây + góc màn trập → T-stop', const CineScreen()),
+        tile(Icons.videocam_outlined, 'Máy quay phim', 'Tính T-stop từ số khung hình mỗi giây và góc màn trập', const CineScreen()),
         tile(Icons.timer_outlined, 'Phơi lâu', 'Kính ND, bù tương hỗ, đồng hồ đếm ngược', const LongExposureScreen()),
         tile(Icons.wb_sunny_outlined, 'Sunny 16', 'Ước lượng nhanh theo thời tiết, không cần đo', const Sunny16Screen()),
         const SizedBox(height: 8),
-        const Text('Sắp có ở bản sau: đo điểm có khung ngắm, nhật ký cuộn phim, phơi chồng, đo đèn flash, giờ vàng.',
+        const Text('Sắp có ở bản sau: nhật ký cuộn phim, phơi chồng, đo đèn flash, giờ vàng.',
             style: TextStyle(color: kMuted, fontSize: 13)),
       ]),
     );
@@ -90,7 +80,7 @@ class _CineScreenState extends State<CineScreen> {
       hc = kWarn;
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('MÁY QUAY PHIM')),
+      appBar: AppBar(title: const Text('Máy quay phim')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
         Box(
           child: Column(children: [
@@ -98,7 +88,7 @@ class _CineScreenState extends State<CineScreen> {
             Text('T${sn.value.label}', style: kBig.copyWith(fontSize: 72, color: hc == kOk ? kText : kWarn)),
             Text(hint, textAlign: TextAlign.center, style: TextStyle(color: hc, fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
-            Text('Phơi mỗi khung: 1/${(1 / t).round()}s · so với 24 khung 180°: ${formatStops(diff)} stop', style: kMono),
+            Text('Phơi mỗi khung: 1/${(1 / t).round()}s – so với 24 khung, 180°: ${formatStops(diff)} stop', style: kMono),
           ]),
         ),
         const SizedBox(height: 18),
@@ -206,7 +196,7 @@ class _LongExposureScreenState extends State<LongExposureScreen> {
     final shown = running ? _left! : fin.ceil();
     final progress = running ? 1 - _left! / _total : 0.0;
     return Scaffold(
-      appBar: AppBar(title: const Text('PHƠI LÂU · BULB')),
+      appBar: AppBar(title: const Text('Phơi lâu (Bulb)')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
         Center(
           child: SizedBox(
@@ -304,7 +294,7 @@ class _Sunny16ScreenState extends State<Sunny16Screen> {
     final evs = Exposure.evSettings(ev, app.iso.toDouble());
     final rows = [16.0, 11.0, 8.0, 5.6, 4.0, 2.8, 2.0];
     return Scaffold(
-      appBar: AppBar(title: const Text('SUNNY 16')),
+      appBar: AppBar(title: const Text('Sunny 16')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
         const Text('Quy tắc kinh nghiệm: trời nắng, khẩu f/16, tốc độ ≈ 1/ISO. Dùng khi không có máy đo; sai số có thể ±1 stop.',
             style: TextStyle(color: kMuted, fontSize: 13)),
