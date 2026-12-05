@@ -354,6 +354,6 @@ class _Sunny16ScreenState extends State<Sunny16Screen> {
   String _shutter(double t) {
     if (t > 32) return formatLong(t);
     final s = snapTo(shutterScale(app.step), t);
-    return s.above ? '< 1/8000' : s.value.label;
+    return s.below ? '< 1/8000' : s.value.label;
   }
 }

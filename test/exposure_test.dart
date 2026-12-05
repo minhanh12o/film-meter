@@ -44,7 +44,9 @@ void main() {
   });
 
   test('Báo dư / thiếu sáng ngoài thang', () {
-    expect(snapTo(shutterScale(StepSize.third), 1 / 20000).above, isTrue);
+    // Tốc độ cần nhanh hơn 1/8000 → nhỏ hơn mức thấp nhất của thang.
+    expect(snapTo(shutterScale(StepSize.third), 1 / 20000).below, isTrue);
+    expect(snapTo(shutterScale(StepSize.third), 1 / 125).below, isFalse);
     expect(snapTo(apertureScale(StepSize.third), 0.5).below, isTrue);
   });
 

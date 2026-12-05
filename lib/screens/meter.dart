@@ -195,7 +195,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
         } else {
           final sn = snapTo(shutterScale(app.step), t);
           big = sn.value.label;
-          if (sn.above) warn = 'Dư sáng: không có tốc độ đủ nhanh, khép khẩu hoặc thêm ND';
+          if (sn.below) warn = 'Dư sáng: không có tốc độ đủ nhanh, khép khẩu hoặc thêm ND';
         }
         if (t > 1) {
           final tc = Exposure.reciprocity(t, app.reciprocityP);
