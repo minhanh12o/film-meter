@@ -1,0 +1,42 @@
+# Film Meter
+
+Máy đo sáng cho máy ảnh phim và máy quay phim, chạy trên Android. Giao diện tối, mang chất phim điện ảnh.
+
+## Tải về
+
+Mỗi lần có code mới trên nhánh `main`, GitHub tự build. File `FilmMeter-<số>.apk` nằm ở mục **Releases**: tải về điện thoại, mở để cài (cho phép "cài ứng dụng không rõ nguồn gốc" nếu máy hỏi). Khi có bản mới, app tự báo lúc mở.
+
+## Bản 0.1 có gì
+
+- **Đo sáng 3 cách:** camera sau (đo vùng giữa hoặc trung bình cả khung), cảm biến ánh sáng (đo ánh sáng tới), nhập tay EV hoặc lux.
+- **Ưu tiên khẩu hoặc ưu tiên tốc độ** (chạm ô giữa để đổi), ISO, bù sáng; bước chỉnh 1, 1/2 hoặc 1/3 stop.
+- **Hiệu chỉnh & kiểm tra độ chính xác:** so với máy đo chuẩn, app tính tỉ lệ số đo nằm trong ±1/3 stop (mục tiêu ≥ 90%) và gợi ý độ lệch cho từng điện thoại.
+- **Công cụ:** máy quay phim (fps + góc màn trập → T-stop), phơi lâu (kính ND, bù tương hỗ, đồng hồ đếm ngược), Sunny 16.
+- Tự kiểm tra bản mới trên GitHub.
+
+## Công thức (chuẩn APEX / ISO 2720)
+
+| Việc | Công thức |
+|---|---|
+| EV100 từ thông số camera | `log2(N²/t) − log2(ISO/100)` |
+| EV100 từ lux (C = 250) | `log2(lux / 2.5)` |
+| EV cần đặt | `EV100 + log2(ISO/100) − bù − ND` |
+| Tốc độ khi khoá khẩu | `t = N² / 2^EV` |
+| Khẩu khi khoá tốc độ | `N = √(t · 2^EV)` |
+| Máy quay | `t = góc / 360 / fps` |
+| Bù tương hỗ (ước lượng) | `t' = t^p` khi t > 1s |
+
+Các công thức có kiểm thử tự động trong `test/exposure_test.dart`, chạy mỗi lần build.
+
+## Lộ trình
+
+- **0.2:** đo điểm có khung ngắm camera, nhật ký cuộn phim.
+- **0.3:** phơi chồng, đo đèn flash, giờ vàng / giờ xanh theo vị trí.
+
+## Cấu trúc
+
+- `lib/exposure.dart` – toàn bộ công thức
+- `lib/native.dart` – nhận số đo từ Android
+- `android_overrides/MainActivity.kt` – đo bằng Camera2 và cảm biến ánh sáng
+- `design/icons/` – 4 phương án icon (đang dùng phương án 1)
+- `.github/workflows/build-apk.yml` – build, kiểm thử, đăng APK

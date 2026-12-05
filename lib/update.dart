@@ -1,0 +1,114 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import 'native.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+/// Phiên bản hiển thị (đổi khi ra bản mới: 0.1 → 0.2 …).
+const kVersion = '0.1';
+
+/// Số bản do GitHub Actions gắn khi build.
+const kBuild = int.fromEnvironment('BUILD', defaultValue: 0);
+
+const kRepo = 'minhanh12o/film-meter';
+
+class UpdateInfo {
+  final int build;
+  final String name;
+  final String notes;
+  final String pageUrl;
+  final String? apkUrl;
+  const UpdateInfo(this.build, this.name, this.notes, this.pageUrl, this.apkUrl);
+}
+
+/// Hỏi GitHub bản mới nhất. Trả null nếu đang là bản mới nhất hoặc không hỏi được.
+Future<UpdateInfo?> checkUpdate() async {
+  if (kBuild <= 0) return null;
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+  try {
+    final req = await client.getUrl(Uri.parse('https://api.github.com/repos/$kRepo/releases/latest'));
+    req.headers.set('Accept', 'application/vnd.github+json');
+    req.headers.set('User-Agent', 'FilmMeter-App');
+    final res = await req.close();
+    if (res.statusCode != 200) {
+      await res.drain<void>();
+      return null;
+    }
+    final j = jsonDecode(await res.transform(utf8.decoder).join()) as Map<String, dynamic>;
+    final tag = j['tag_name']?.toString() ?? '';
+    final n = int.tryParse(RegExp(r'build-(\d+)').firstMatch(tag)?.group(1) ?? '') ?? 0;
+    if (n <= kBuild) return null;
+    String? apk;
+    for (final a in (j['assets'] as List? ?? [])) {
+      if (a is Map && a['name'].toString().endsWith('.apk')) apk = a['browser_download_url']?.toString();
+    }
+    return UpdateInfo(n, (j['name'] ?? tag).toString(), (j['body'] ?? '').toString().trim(), (j['html_url'] ?? '').toString(), apk);
+  } catch (_) {
+    return null;
+  } finally {
+    client.close();
+  }
+}
+
+Future<void> showUpdateDialog(BuildContext context, UpdateInfo u) {
+  return showDialog<void>(
+    context: context,
+    builder: (c) => AlertDialog(
+      backgroundColor: kCard,
+      title: Text('Có bản mới: ${u.name}'),
+      content: SingleChildScrollView(child: Text(u.notes.isEmpty ? 'Bản ${u.build} đã sẵn sàng.' : u.notes)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Để sau')),
+        FilledButton(
+          onPressed: () {
+            Navigator.pop(c);
+            openUrl(u.apkUrl ?? u.pageUrl);
+          },
+          child: const Text('Tải về'),
+        ),
+      ],
+    ),
+  );
+}
+
+class UpdateTile extends StatefulWidget {
+  const UpdateTile({super.key});
+  @override
+  State<UpdateTile> createState() => _UpdateTileState();
+}
+
+class _UpdateTileState extends State<UpdateTile> {
+  bool _busy = false;
+  String _msg = '';
+
+  Future<void> _check() async {
+    setState(() {
+      _busy = true;
+      _msg = '';
+    });
+    final u = await checkUpdate();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _msg = u == null ? (kBuild <= 0 ? 'Bản chạy thử, không kiểm tra cập nhật' : 'Bạn đang dùng bản mới nhất') : '';
+    });
+    if (u != null) await showUpdateDialog(context, u);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Box(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Label('Phiên bản'),
+        const SizedBox(height: 4),
+        Text('Film Meter $kVersion · bản $kBuild', style: const TextStyle(fontWeight: FontWeight.w600)),
+        if (_msg.isNotEmpty) Text(_msg, style: const TextStyle(color: kMuted, fontSize: 12)),
+        const SizedBox(height: 8),
+        OutlinedButton(onPressed: _busy ? null : _check, child: Text(_busy ? 'Đang kiểm tra…' : 'Kiểm tra bản mới')),
+      ]),
+    );
+  }
+}
