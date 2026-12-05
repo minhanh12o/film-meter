@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'exposure.dart';
@@ -13,12 +14,15 @@ class Reading {
   final bool reliable;
   final String note;
   final double? lux;
-  const Reading(this.ev100, this.reliable, this.note, {this.lux});
+  final Uint8List? jpeg; // ảnh khung ngắm (chỉ camera)
+  final int orientation; // góc cần xoay ảnh khung ngắm theo chiều kim đồng hồ để đứng thẳng
+  const Reading(this.ev100, this.reliable, this.note, {this.lux, this.jpeg, this.orientation = 90});
 }
 
-Stream<Reading> readings({required bool camera, required bool center}) {
+/// [x], [y]: tâm vùng đo theo ảnh cảm biến (0–1); [size]: cạnh vùng đo (≥ 1 = cả khung).
+Stream<Reading> readings({required bool camera, double x = 0.5, double y = 0.5, double size = 0.3}) {
   return _events
-      .receiveBroadcastStream({'source': camera ? 'camera' : 'sensor', 'mode': center ? 'center' : 'average'})
+      .receiveBroadcastStream({'source': camera ? 'camera' : 'sensor', 'x': x, 'y': y, 'size': size})
       .map((e) => _parse(Map<String, dynamic>.from(e as Map)))
       .where((r) => r != null)
       .map((r) => r!);
@@ -56,7 +60,9 @@ Reading? _parse(Map<String, dynamic> m) {
     note = 'Quá tối cho camera';
   }
   if (ae == 1) note = note.isEmpty ? 'Camera đang chỉnh sáng…' : note; // SEARCHING
-  return Reading(ev, reliable && ae != 1, note);
+  final jpeg = m['jpeg'];
+  return Reading(ev, reliable && ae != 1, note,
+      jpeg: jpeg is Uint8List ? jpeg : null, orientation: (((m['orientation'] as num?)?.toInt() ?? 90) - ((m['display'] as num?)?.toInt() ?? 0) + 360) % 360);
 }
 
 Future<bool> openUrl(String url) async {
@@ -80,5 +86,20 @@ Future<String> deviceName() async {
     return (await _method.invokeMethod<String>('deviceName')) ?? '';
   } catch (_) {
     return '';
+  }
+}
+
+Future<void> setRegion(double x, double y, double size) async {
+  try {
+    await _method.invokeMethod('setRegion', {'x': x, 'y': y, 'size': size});
+  } catch (_) {}
+}
+
+/// Tải APK bản mới và mở trình cài. Trả 'ok' nếu đã mở trình cài.
+Future<String> installApk(String url, String name) async {
+  try {
+    return (await _method.invokeMethod<String>('installApk', {'url': url, 'name': name})) ?? 'lỗi';
+  } catch (e) {
+    return '$e';
   }
 }

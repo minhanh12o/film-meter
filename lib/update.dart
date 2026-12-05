@@ -8,7 +8,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Phiên bản hiển thị (đổi khi ra bản mới: 0.1 → 0.2 …).
-const kVersion = '0.1';
+const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.2');
 
 /// Số bản do GitHub Actions gắn khi build.
 const kBuild = int.fromEnvironment('BUILD', defaultValue: 0);
@@ -59,15 +59,27 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo u) {
     builder: (c) => AlertDialog(
       backgroundColor: kCard,
       title: Text('Có bản mới: ${u.name}'),
-      content: SingleChildScrollView(child: Text(u.notes.isEmpty ? 'Bản ${u.build} đã sẵn sàng.' : u.notes)),
+      content: SingleChildScrollView(
+          child: Text('Bạn đang dùng bản $kBuild.\n\n${u.notes.split('\n').where((l) => l.trim().isNotEmpty && !l.startsWith('Co-Authored') && !l.startsWith('Claude-Session')).take(8).join('\n')}')),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c), child: const Text('Để sau')),
         FilledButton(
-          onPressed: () {
+          onPressed: () async {
             Navigator.pop(c);
-            openUrl(u.apkUrl ?? u.pageUrl);
+            final messenger = ScaffoldMessenger.maybeOf(context);
+            final apk = u.apkUrl;
+            if (apk == null) {
+              await openUrl(u.pageUrl);
+              return;
+            }
+            messenger?.showSnackBar(const SnackBar(content: Text('Đang tải bản mới… xong sẽ hiện màn hình cài đặt'), duration: Duration(seconds: 6)));
+            final r = await installApk(apk, 'FilmMeter-${u.build}.apk');
+            if (r != 'ok') {
+              messenger?.showSnackBar(SnackBar(content: Text('Chưa cài được ($r) — mở trang tải về')));
+              await openUrl(apk);
+            }
           },
-          child: const Text('Tải về'),
+          child: const Text('Cập nhật'),
         ),
       ],
     ),

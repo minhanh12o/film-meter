@@ -27,7 +27,9 @@ class AppState extends ChangeNotifier {
   SharedPreferences? _p;
 
   Source source = Source.camera;
-  bool centerWeighted = true;
+  int meterMode = 0; // 0 điểm, 1 vùng giữa, 2 trung bình
+  double spotX = 0.5; // tâm vùng đo theo ảnh cảm biến (0–1)
+  double spotY = 0.5;
   Priority priority = Priority.aperture;
   StepSize step = StepSize.third;
   int isoIndex = 12; // 400
@@ -48,13 +50,20 @@ class AppState extends ChangeNotifier {
 
   int get iso => isoScale[isoIndex];
 
+  /// Cạnh vùng đo (tỉ lệ khung): điểm ≈ 10%, vùng giữa 30%, trung bình = cả khung.
+  double get regionSize => meterMode == 0 ? 0.1 : (meterMode == 1 ? 0.3 : 1.0);
+  double get regionX => meterMode == 0 ? spotX : 0.5;
+  double get regionY => meterMode == 0 ? spotY : 0.5;
+
   double offsetFor(Source s) => s == Source.camera ? offsetCamera : (s == Source.sensor ? offsetSensor : 0);
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     _p = p;
     source = Source.values[(p.getInt('source') ?? 0).clamp(0, 2)];
-    centerWeighted = p.getBool('center') ?? true;
+    meterMode = (p.getInt('meterMode') ?? 0).clamp(0, 2);
+    spotX = p.getDouble('spotX') ?? 0.5;
+    spotY = p.getDouble('spotY') ?? 0.5;
     priority = Priority.values[(p.getInt('priority') ?? 0).clamp(0, 1)];
     step = StepSize.values[(p.getInt('step') ?? 2).clamp(0, 2)];
     isoIndex = (p.getInt('iso') ?? 12).clamp(0, isoScale.length - 1);
@@ -81,7 +90,9 @@ class AppState extends ChangeNotifier {
     final p = _p;
     if (p == null) return;
     p.setInt('source', source.index);
-    p.setBool('center', centerWeighted);
+    p.setInt('meterMode', meterMode);
+    p.setDouble('spotX', spotX);
+    p.setDouble('spotY', spotY);
     p.setInt('priority', priority.index);
     p.setInt('step', step.index);
     p.setInt('iso', isoIndex);

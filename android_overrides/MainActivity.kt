@@ -2,11 +2,13 @@ package com.minhanh.film_meter
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.Rect
+import android.graphics.YuvImage
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -19,9 +21,11 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
+import android.media.Image
 import android.media.ImageReader
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -29,13 +33,14 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import kotlin.math.pow
 
 class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var sink: EventChannel.EventSink? = null
     private var source = "camera"
-    private var meterMode = "center"
+    private var region = doubleArrayOf(0.5, 0.5, 0.3)
     private var camera: CameraMeter? = null
     private var sensorListener: SensorEventListener? = null
     private var pendingStart = false
@@ -56,6 +61,19 @@ class MainActivity : FlutterActivity() {
                 }
                 "hasLightSensor" -> result.success(sensorManager().getDefaultSensor(Sensor.TYPE_LIGHT) != null)
                 "deviceName" -> result.success(Build.MANUFACTURER + " " + Build.MODEL)
+                "setRegion" -> {
+                    val x = call.argument<Double>("x") ?: 0.5
+                    val y = call.argument<Double>("y") ?: 0.5
+                    val size = call.argument<Double>("size") ?: 0.3
+                    region = doubleArrayOf(x, y, size)
+                    camera?.setRegion(x, y, size)
+                    result.success(true)
+                }
+                "installApk" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    val name = call.argument<String>("name") ?: "FilmMeter.apk"
+                    installApk(url, name, result)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -64,7 +82,10 @@ class MainActivity : FlutterActivity() {
                 sink = events
                 val args = arguments as? Map<*, *>
                 source = (args?.get("source") as? String) ?: "camera"
-                meterMode = (args?.get("mode") as? String) ?: "center"
+                val x = (args?.get("x") as? Number)?.toDouble() ?: 0.5
+                val y = (args?.get("y") as? Number)?.toDouble() ?: 0.5
+                val size = (args?.get("size") as? Number)?.toDouble() ?: 0.3
+                region = doubleArrayOf(x, y, size)
                 startSource()
             }
 
@@ -115,7 +136,7 @@ class MainActivity : FlutterActivity() {
         val sm = sensorManager()
         val s = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
         if (s == null) {
-            emitError("no_sensor", "Máy này không có cảm biến ánh sáng. Hãy dùng chế độ Camera.")
+            emitError("no_sensor", "Máy này không có cảm biến ánh sáng. Hãy dùng Camera sau.")
             return
         }
         val listener = object : SensorEventListener {
@@ -130,7 +151,9 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun startCamera() {
-        val c = CameraMeter(this, meterMode, { emit(it) }, { code, msg -> emitError(code, msg) })
+        @Suppress("DEPRECATION")
+        val rot = if (Build.VERSION.SDK_INT >= 30) (display?.rotation ?: 0) else windowManager.defaultDisplay.rotation
+        val c = CameraMeter(this, region[0], region[1], region[2], rot * 90, { emit(it) }, { code, msg -> emitError(code, msg) })
         camera = c
         c.open()
     }
@@ -152,19 +175,66 @@ class MainActivity : FlutterActivity() {
         if (sink != null && camera == null && sensorListener == null && !pendingStart) startSource()
     }
 
+    /** Tải bản mới bằng DownloadManager rồi mở trình cài của Android. */
+    private fun installApk(url: String, name: String, result: MethodChannel.Result) {
+        try {
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val req = DownloadManager.Request(Uri.parse(url))
+            req.setTitle("Film Meter – bản mới")
+            req.setMimeType("application/vnd.android.package-archive")
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+            req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name)
+            val id = dm.enqueue(req)
+            Thread {
+                var status = -1
+                var waited = 0
+                while (waited < 900) {
+                    Thread.sleep(1000)
+                    waited++
+                    dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                        if (c.moveToFirst()) status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                    }
+                    if (status == DownloadManager.STATUS_SUCCESSFUL || status == DownloadManager.STATUS_FAILED) break
+                }
+                runOnUiThread {
+                    if (status != DownloadManager.STATUS_SUCCESSFUL) {
+                        result.success("tải không thành công")
+                    } else {
+                        try {
+                            val uri = dm.getUriForDownloadedFile(id)
+                            val i = Intent(Intent.ACTION_VIEW)
+                            i.setDataAndType(uri, "application/vnd.android.package-archive")
+                            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(i)
+                            result.success("ok")
+                        } catch (e: Exception) {
+                            result.success(e.message ?: "không mở được trình cài")
+                        }
+                    }
+                }
+            }.start()
+        } catch (e: Exception) {
+            result.success(e.message ?: "lỗi tải")
+        }
+    }
+
     companion object {
         private const val REQ_CAMERA = 41
     }
 }
 
 /**
- * Đo sáng bằng camera sau qua Camera2.
- * Để camera tự chỉnh sáng (AE) về mức xám chuẩn, rồi đọc thời gian phơi, ISO và khẩu nó đang dùng.
- * Đồng thời đo độ sáng thật của khung hình (đổi về tuyến tính) để bù khi AE chạm giới hạn.
+ * Đo sáng bằng CAMERA SAU qua Camera2 (đo phản xạ).
+ * Camera tự chỉnh sáng (AE) theo vùng đo đang chọn; app đọc thời gian phơi, ISO, khẩu nó dùng.
+ * Đồng thời đo độ sáng thật của vùng đó (đổi về tuyến tính) để bù khi AE chạm giới hạn,
+ * và gửi ảnh khung ngắm (JPEG nhỏ) để người dùng thấy mình đang đo chỗ nào.
  */
 class CameraMeter(
     private val ctx: Context,
-    private val mode: String,
+    cx: Double,
+    cy: Double,
+    size: Double,
+    private val displayRotation: Int,
     private val onReading: (Map<String, Any?>) -> Unit,
     private val onError: (String, String) -> Unit,
 ) {
@@ -173,11 +243,31 @@ class CameraMeter(
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
+    private var active: Rect? = null
+    private var maxAe = 0
+    private var sensorOrientation = 90
     @Volatile private var lumaLinear = -1.0
     @Volatile private var closed = false
+    @Volatile private var rx = cx
+    @Volatile private var ry = cy
+    @Volatile private var rs = size
     private var yTarget = 0.18
     private var lastEmit = 0L
+    private var lastJpeg = 0L
+    private var pendingJpeg: ByteArray? = null
     private var defaultAperture = 1.8f
+
+    fun setRegion(x: Double, y: Double, size: Double) {
+        handler.post {
+            rx = x.coerceIn(0.0, 1.0)
+            ry = y.coerceIn(0.0, 1.0)
+            rs = size
+            val s = session
+            val d = device
+            val r = reader
+            if (s != null && d != null && r != null && !closed) startRepeating(d, s, r)
+        }
+    }
 
     @SuppressLint("MissingPermission")
     fun open() {
@@ -187,47 +277,26 @@ class CameraMeter(
                 cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
             } ?: cm.cameraIdList.firstOrNull()
             if (id == null) {
-                onError("no_camera", "Không tìm thấy camera")
+                onError("no_camera", "Không tìm thấy camera sau")
                 return
             }
             val ch = cm.getCameraCharacteristics(id)
             ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull()?.let { defaultAperture = it }
-            val active = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-            val maxAe = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
-            val r = ImageReader.newInstance(320, 240, ImageFormat.YUV_420_888, 2)
+            sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            active = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            maxAe = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
+            val r = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 3)
             reader = r
             r.setOnImageAvailableListener({ rd ->
                 val img = try { rd.acquireLatestImage() } catch (e: Exception) { null }
                 if (img != null) {
                     try {
-                        val plane = img.planes[0]
-                        val buf = plane.buffer
-                        val rowStride = plane.rowStride
-                        val pxStride = plane.pixelStride
-                        val w = img.width
-                        val h = img.height
-                        val center = mode == "center"
-                        val x0 = if (center) w * 35 / 100 else 0
-                        val x1 = if (center) w * 65 / 100 else w
-                        val y0 = if (center) h * 35 / 100 else 0
-                        val y1 = if (center) h * 65 / 100 else h
-                        var sum = 0.0
-                        var n = 0
-                        var y = y0
-                        while (y < y1) {
-                            var x = x0
-                            while (x < x1) {
-                                val idx = y * rowStride + x * pxStride
-                                if (idx < buf.limit()) {
-                                    val v = (buf.get(idx).toInt() and 0xFF) / 255.0
-                                    sum += srgbToLinear(v)
-                                    n++
-                                }
-                                x += 4
-                            }
-                            y += 4
+                        measureLuma(img)
+                        val now = System.currentTimeMillis()
+                        if (now - lastJpeg >= 110) {
+                            lastJpeg = now
+                            pendingJpeg = toJpeg(img)
                         }
-                        if (n > 0) lumaLinear = sum / n
                     } catch (e: Exception) {
                         // bỏ qua khung lỗi
                     } finally {
@@ -242,7 +311,7 @@ class CameraMeter(
                         return
                     }
                     device = d
-                    startSession(d, r, active, maxAe)
+                    startSession(d, r)
                 }
 
                 override fun onDisconnected(d: CameraDevice) {
@@ -259,42 +328,114 @@ class CameraMeter(
         }
     }
 
+    /** Độ sáng trung bình (tuyến tính) trong vùng đo, toạ độ chuẩn hoá theo ảnh cảm biến. */
+    private fun measureLuma(img: Image) {
+        val plane = img.planes[0]
+        val buf = plane.buffer
+        val rowStride = plane.rowStride
+        val pxStride = plane.pixelStride
+        val w = img.width
+        val h = img.height
+        val half = if (rs <= 0 || rs >= 1) 0.5 else rs / 2
+        val cx = if (rs <= 0 || rs >= 1) 0.5 else rx
+        val cy = if (rs <= 0 || rs >= 1) 0.5 else ry
+        val x0 = ((cx - half) * w).toInt().coerceIn(0, w - 1)
+        val x1 = ((cx + half) * w).toInt().coerceIn(x0 + 1, w)
+        val y0 = ((cy - half) * h).toInt().coerceIn(0, h - 1)
+        val y1 = ((cy + half) * h).toInt().coerceIn(y0 + 1, h)
+        val step = if (x1 - x0 > 120) 4 else 2
+        var sum = 0.0
+        var n = 0
+        var y = y0
+        while (y < y1) {
+            var x = x0
+            while (x < x1) {
+                val idx = y * rowStride + x * pxStride
+                if (idx < buf.limit()) {
+                    sum += srgbToLinear((buf.get(idx).toInt() and 0xFF) / 255.0)
+                    n++
+                }
+                x += step
+            }
+            y += step
+        }
+        if (n > 0) lumaLinear = sum / n
+    }
+
+    private fun toJpeg(img: Image): ByteArray {
+        val w = img.width
+        val h = img.height
+        val out = ByteArray(w * h * 3 / 2)
+        val yP = img.planes[0]
+        val uP = img.planes[1]
+        val vP = img.planes[2]
+        val yb = yP.buffer
+        val ub = uP.buffer
+        val vb = vP.buffer
+        var pos = 0
+        for (row in 0 until h) {
+            val base = row * yP.rowStride
+            for (col in 0 until w) {
+                out[pos++] = yb.get(base + col * yP.pixelStride)
+            }
+        }
+        val ch = h / 2
+        val cw = w / 2
+        for (row in 0 until ch) {
+            val vBase = row * vP.rowStride
+            val uBase = row * uP.rowStride
+            for (col in 0 until cw) {
+                out[pos++] = vb.get(vBase + col * vP.pixelStride)
+                out[pos++] = ub.get(uBase + col * uP.pixelStride)
+            }
+        }
+        val bos = ByteArrayOutputStream()
+        YuvImage(out, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 60, bos)
+        return bos.toByteArray()
+    }
+
     @Suppress("DEPRECATION")
-    private fun startSession(d: CameraDevice, r: ImageReader, active: Rect?, maxAe: Int) {
+    private fun startSession(d: CameraDevice, r: ImageReader) {
         try {
             d.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
                     if (closed) return
                     session = s
-                    try {
-                        val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
-                        b.addTarget(r.surface)
-                        b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                        b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                        b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, 0)
-                        b.set(CaptureRequest.CONTROL_AE_LOCK, false)
-                        b.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO)
-                        if (mode == "center" && active != null && maxAe > 0) {
-                            val w = active.width()
-                            val h = active.height()
-                            val rect = MeteringRectangle(
-                                active.left + w * 35 / 100, active.top + h * 35 / 100,
-                                w * 30 / 100, h * 30 / 100, MeteringRectangle.METERING_WEIGHT_MAX,
-                            )
-                            b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(rect))
-                        }
-                        s.setRepeatingRequest(b.build(), object : CameraCaptureSession.CaptureCallback() {
-                            override fun onCaptureCompleted(ss: CameraCaptureSession, req: CaptureRequest, res: TotalCaptureResult) {
-                                onResult(res)
-                            }
-                        }, handler)
-                    } catch (e: Exception) {
-                        onError("camera_error", e.message ?: "Lỗi camera")
-                    }
+                    startRepeating(d, s, r)
                 }
 
                 override fun onConfigureFailed(s: CameraCaptureSession) {
                     onError("camera_error", "Không mở được phiên đo của camera")
+                }
+            }, handler)
+        } catch (e: Exception) {
+            onError("camera_error", e.message ?: "Lỗi camera")
+        }
+    }
+
+    private fun startRepeating(d: CameraDevice, s: CameraCaptureSession, r: ImageReader) {
+        try {
+            val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            b.addTarget(r.surface)
+            b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+            b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, 0)
+            b.set(CaptureRequest.CONTROL_AE_LOCK, false)
+            b.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO)
+            val a = active
+            if (rs > 0 && rs < 1 && a != null && maxAe > 0) {
+                val w = a.width()
+                val h = a.height()
+                val half = rs / 2
+                val left = (a.left + (rx - half).coerceIn(0.0, 1.0) * w).toInt()
+                val top = (a.top + (ry - half).coerceIn(0.0, 1.0) * h).toInt()
+                val rw = (rs * w).toInt().coerceAtLeast(16).coerceAtMost(a.right - left)
+                val rh = (rs * h).toInt().coerceAtLeast(16).coerceAtMost(a.bottom - top)
+                b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(MeteringRectangle(left, top, rw, rh, MeteringRectangle.METERING_WEIGHT_MAX)))
+            }
+            s.setRepeatingRequest(b.build(), object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(ss: CameraCaptureSession, req: CaptureRequest, res: TotalCaptureResult) {
+                    onResult(res)
                 }
             }, handler)
         } catch (e: Exception) {
@@ -311,13 +452,14 @@ class CameraMeter(
         val aperture = res.get(CaptureResult.LENS_APERTURE) ?: defaultAperture
         val ae = res.get(CaptureResult.CONTROL_AE_STATE) ?: -1
         val l = lumaLinear
-        // Học mức "xám chuẩn" mà AE của máy này nhắm tới, chỉ khi AE đã ổn định.
         if (ae == CaptureResult.CONTROL_AE_STATE_CONVERGED && l > 0.01 && l < 0.6) {
             yTarget = yTarget * 0.9 + l * 0.1
         }
         val now = System.currentTimeMillis()
-        if (now - lastEmit < 150) return
+        if (now - lastEmit < 120) return
         lastEmit = now
+        val jpeg = pendingJpeg
+        pendingJpeg = null
         onReading(
             mapOf(
                 "source" to "camera",
@@ -327,6 +469,9 @@ class CameraMeter(
                 "ae" to ae,
                 "luma" to l,
                 "target" to yTarget,
+                "orientation" to sensorOrientation,
+                "display" to displayRotation,
+                "jpeg" to jpeg,
             )
         )
     }

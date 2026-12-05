@@ -31,7 +31,7 @@ jobs:
           cp android_overrides/MainActivity.kt android/app/src/main/kotlin/com/minhanh/film_meter/MainActivity.kt
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's/android:label="[^"]*"/android:label="Film Meter"/' $M
-          grep -q 'android.permission.CAMERA' $M || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <uses-feature android:name="android.hardware.camera" android:required="false"/>\n    <application#' $M
+          grep -q 'android.permission.CAMERA' $M || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <uses-feature android:name="android.hardware.camera" android:required="false"/>\n    <application#' $M
           cp -r android_overrides/res/. android/app/src/main/res/
           rm -f test/widget_test.dart
           grep -n "uses-permission\|uses-feature\|android:label" $M | tee -a ci.log
@@ -51,10 +51,13 @@ jobs:
           set -o pipefail
           flutter test 2>&1 | tee -a ci.log
 
+      - name: Đọc số phiên bản
+        run: echo "APP_VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //; s/\.0+.*//; s/+.*//')" >> $GITHUB_ENV
+
       - name: Build APK
         run: |
           set -o pipefail
-          flutter build apk --release --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }} 2>&1 | tail -n 200 | tee -a ci.log
+          flutter build apk --release --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }} --dart-define=VERSION=${{ env.APP_VERSION }} 2>&1 | tail -n 200 | tee -a ci.log
 
       - name: Đổi tên file APK
         run: cp build/app/outputs/flutter-apk/app-release.apk FilmMeter-${{ github.run_number }}.apk
@@ -63,7 +66,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Film Meter 0.1 – bản ${{ github.run_number }}
+          name: Film Meter ${{ env.APP_VERSION }} – bản ${{ github.run_number }}
           body: ${{ github.event.head_commit.message }}
           files: FilmMeter-${{ github.run_number }}.apk
 
