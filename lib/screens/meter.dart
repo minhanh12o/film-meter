@@ -540,10 +540,9 @@ class _ModeIcon extends StatelessWidget {
   const _ModeIcon(this.mode);
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 22,
-      height: 22,
-      child: CustomPaint(painter: _ModeIconPainter(mode), semanticsLabel: 'Đổi kiểu đo, đang là ${_modeNames[mode]}'),
+    return Semantics(
+      label: 'Đổi kiểu đo, đang là ${_modeNames[mode]}',
+      child: SizedBox(width: 22, height: 22, child: CustomPaint(painter: _ModeIconPainter(mode))),
     );
   }
 }
