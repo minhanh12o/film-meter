@@ -3,6 +3,10 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'store/**'
   workflow_dispatch:
 
 permissions:
@@ -44,6 +48,28 @@ jobs:
           cp -r android_overrides/res/. android/app/src/main/res/
           rm -f test/widget_test.dart
           G=android/app/build.gradle.kts
+          if [ -f ~/.android/debug.keystore ]; then
+            cp ~/.android/debug.keystore android/app/fm.keystore
+            python3 - <<'PY'
+          p = "android/app/build.gradle.kts"
+          s = open(p).read()
+          cfg = '''    signingConfigs {
+                  create("fm") {
+                      storeFile = file("fm.keystore")
+                      storePassword = "android"
+                      keyAlias = "androiddebugkey"
+                      keyPassword = "android"
+                  }
+              }
+
+              buildTypes {'''
+          assert "    buildTypes {" in s
+          s = s.replace("    buildTypes {", cfg, 1)
+          s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("fm")')
+          open(p, "w").write(s)
+          PY
+            grep -n "signingConfig\|fm.keystore" $G | tee -a ci.log
+          fi
           sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = maxOf(36, flutter.compileSdkVersion)/; s/targetSdk = flutter.targetSdkVersion/targetSdk = maxOf(36, flutter.targetSdkVersion)/' $G
           grep -n "compileSdk\|targetSdk\|minSdk" $G | tee -a ci.log
           grep -n "uses-permission\|uses-feature\|android:label" $M | tee -a ci.log
