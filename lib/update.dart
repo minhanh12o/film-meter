@@ -15,6 +15,13 @@ const kBuild = int.fromEnvironment('BUILD', defaultValue: 0);
 
 const kRepo = 'minhanh12o/film-meter';
 
+/// Bản đăng trên Google Play: không tự cập nhật (Play tự lo), không gọi mạng.
+const kPlayStore = bool.fromEnvironment('PLAY', defaultValue: false);
+
+const kSiteUrl = 'https://minhanh12o.github.io/film-meter/';
+const kPrivacyUrl = 'https://minhanh12o.github.io/film-meter/privacy.html';
+const kGuideUrl = 'https://minhanh12o.github.io/film-meter/huong-dan.html';
+
 class UpdateInfo {
   final int build;
   final String name;
@@ -26,7 +33,7 @@ class UpdateInfo {
 
 /// Hỏi GitHub bản mới nhất. Trả null nếu đang là bản mới nhất hoặc không hỏi được.
 Future<UpdateInfo?> checkUpdate() async {
-  if (kBuild <= 0) return null;
+  if (kBuild <= 0 || kPlayStore) return null;
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
   try {
     final req = await client.getUrl(Uri.parse('https://api.github.com/repos/$kRepo/releases/latest'));
@@ -119,7 +126,23 @@ class _UpdateTileState extends State<UpdateTile> {
         Text('Film Meter $kVersion, bản $kBuild', style: const TextStyle(fontWeight: FontWeight.w600)),
         if (_msg.isNotEmpty) Text(_msg, style: const TextStyle(color: kMuted, fontSize: 12)),
         const SizedBox(height: 8),
-        OutlinedButton(onPressed: _busy ? null : _check, child: Text(_busy ? 'Đang kiểm tra…' : 'Kiểm tra bản mới')),
+        if (kPlayStore)
+          const Text('Bản mới sẽ được cập nhật qua Google Play.', style: TextStyle(color: kMuted, fontSize: 13))
+        else
+          OutlinedButton(onPressed: _busy ? null : _check, child: Text(_busy ? 'Đang kiểm tra…' : 'Kiểm tra bản mới')),
+        const SizedBox(height: 8),
+        Wrap(spacing: 16, children: [
+          TextButton(
+            onPressed: () => openUrl(kGuideUrl),
+            style: TextButton.styleFrom(foregroundColor: kText, padding: EdgeInsets.zero),
+            child: const Text('Hướng dẫn sử dụng', style: TextStyle(decoration: TextDecoration.underline)),
+          ),
+          TextButton(
+            onPressed: () => openUrl(kPrivacyUrl),
+            style: TextButton.styleFrom(foregroundColor: kText, padding: EdgeInsets.zero),
+            child: const Text('Chính sách quyền riêng tư', style: TextStyle(decoration: TextDecoration.underline)),
+          ),
+        ]),
       ]),
     );
   }

@@ -43,6 +43,9 @@ jobs:
           grep -q 'android.permission.CAMERA' $M || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <uses-feature android:name="android.hardware.camera" android:required="false"/>\n    <application#' $M
           cp -r android_overrides/res/. android/app/src/main/res/
           rm -f test/widget_test.dart
+          G=android/app/build.gradle.kts
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = maxOf(36, flutter.compileSdkVersion)/; s/targetSdk = flutter.targetSdkVersion/targetSdk = maxOf(36, flutter.targetSdkVersion)/' $G
+          grep -n "compileSdk\|targetSdk\|minSdk" $G | tee -a ci.log
           grep -n "uses-permission\|uses-feature\|android:label" $M | tee -a ci.log
 
       - name: Tải thư viện
@@ -74,13 +77,24 @@ jobs:
       - name: Đổi tên file APK
         run: cp build/app/outputs/flutter-apk/app-release.apk FilmMeter-${{ github.run_number }}.apk
 
+      - name: Build bản cho Google Play (AAB, không tự cập nhật)
+        run: |
+          set -o pipefail
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i '/REQUEST_INSTALL_PACKAGES/d; /android.permission.INTERNET/d' $M
+          grep -n "uses-permission" $M | tee -a ci.log
+          flutter build appbundle --release --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }} --dart-define=VERSION=${{ env.APP_VERSION }} --dart-define=PLAY=true 2>&1 | tail -n 60 | tee -a ci.log
+          cp build/app/outputs/bundle/release/app-release.aab FilmMeter-${{ github.run_number }}-GooglePlay.aab
+
       - name: Đăng lên mục Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Film Meter ${{ env.APP_VERSION }} – bản ${{ github.run_number }}
           body: ${{ github.event.head_commit.message }}
-          files: FilmMeter-${{ github.run_number }}.apk
+          files: |
+            FilmMeter-${{ github.run_number }}.apk
+            FilmMeter-${{ github.run_number }}-GooglePlay.aab
 
       - name: Lưu nhật ký build (để sửa lỗi)
         if: always()
