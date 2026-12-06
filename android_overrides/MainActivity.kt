@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.Rect
-import android.graphics.YuvImage
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -33,7 +32,9 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
-import java.io.ByteArrayOutputStream
+import io.flutter.view.TextureRegistry
+import android.util.Size
+import android.view.Surface
 import kotlin.math.pow
 
 class MainActivity : FlutterActivity() {
@@ -44,9 +45,11 @@ class MainActivity : FlutterActivity() {
     private var camera: CameraMeter? = null
     private var sensorListener: SensorEventListener? = null
     private var pendingStart = false
+    private var engine: FlutterEngine? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        engine = flutterEngine
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(messenger, "filmmeter/native").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -153,7 +156,8 @@ class MainActivity : FlutterActivity() {
     private fun startCamera() {
         @Suppress("DEPRECATION")
         val rot = if (Build.VERSION.SDK_INT >= 30) (display?.rotation ?: 0) else windowManager.defaultDisplay.rotation
-        val c = CameraMeter(this, region[0], region[1], region[2], rot * 90, { emit(it) }, { code, msg -> emitError(code, msg) })
+        val producer = engine?.renderer?.createSurfaceProducer()
+        val c = CameraMeter(this, region[0], region[1], region[2], rot * 90, producer, { emit(it) }, { code, msg -> emitError(code, msg) })
         camera = c
         c.open()
     }
@@ -235,6 +239,7 @@ class CameraMeter(
     cy: Double,
     size: Double,
     private val displayRotation: Int,
+    private val producer: TextureRegistry.SurfaceProducer?,
     private val onReading: (Map<String, Any?>) -> Unit,
     private val onError: (String, String) -> Unit,
 ) {
@@ -253,9 +258,17 @@ class CameraMeter(
     @Volatile private var rs = size
     private var yTarget = 0.18
     private var lastEmit = 0L
-    private var lastJpeg = 0L
-    private var pendingJpeg: ByteArray? = null
     private var defaultAperture = 1.8f
+    private var previewSize = Size(1280, 960)
+    private var previewSurface: Surface? = null
+
+    /** Cỡ 4:3 gần [want] nhất (không vượt [max] chiều rộng), để xem trước mượt mà không nặng máy. */
+    private fun pick(sizes: Array<Size>?, want: Int, max: Int): Size {
+        val all = sizes?.toList() ?: return Size(640, 480)
+        val four3 = all.filter { kotlin.math.abs(it.width * 3 - it.height * 4) <= it.width / 50 && it.width <= max }
+        val pool = if (four3.isNotEmpty()) four3 else all
+        return pool.minByOrNull { kotlin.math.abs(it.width - want) } ?: Size(640, 480)
+    }
 
     fun setRegion(x: Double, y: Double, size: Double) {
         handler.post {
@@ -285,18 +298,17 @@ class CameraMeter(
             sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             active = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
             maxAe = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
-            val r = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 3)
+            val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            val yuv = pick(map?.getOutputSizes(ImageFormat.YUV_420_888), 320, 320)
+            val r = ImageReader.newInstance(yuv.width, yuv.height, ImageFormat.YUV_420_888, 3)
+            previewSize = pick(map?.getOutputSizes(android.graphics.SurfaceTexture::class.java), 1280, 1440)
+            producer?.setSize(previewSize.width, previewSize.height)
             reader = r
             r.setOnImageAvailableListener({ rd ->
                 val img = try { rd.acquireLatestImage() } catch (e: Exception) { null }
                 if (img != null) {
                     try {
                         measureLuma(img)
-                        val now = System.currentTimeMillis()
-                        if (now - lastJpeg >= 110) {
-                            lastJpeg = now
-                            pendingJpeg = toJpeg(img)
-                        }
                     } catch (e: Exception) {
                         // bỏ qua khung lỗi
                     } finally {
@@ -362,42 +374,13 @@ class CameraMeter(
         if (n > 0) lumaLinear = sum / n
     }
 
-    private fun toJpeg(img: Image): ByteArray {
-        val w = img.width
-        val h = img.height
-        val out = ByteArray(w * h * 3 / 2)
-        val yP = img.planes[0]
-        val uP = img.planes[1]
-        val vP = img.planes[2]
-        val yb = yP.buffer
-        val ub = uP.buffer
-        val vb = vP.buffer
-        var pos = 0
-        for (row in 0 until h) {
-            val base = row * yP.rowStride
-            for (col in 0 until w) {
-                out[pos++] = yb.get(base + col * yP.pixelStride)
-            }
-        }
-        val ch = h / 2
-        val cw = w / 2
-        for (row in 0 until ch) {
-            val vBase = row * vP.rowStride
-            val uBase = row * uP.rowStride
-            for (col in 0 until cw) {
-                out[pos++] = vb.get(vBase + col * vP.pixelStride)
-                out[pos++] = ub.get(uBase + col * uP.pixelStride)
-            }
-        }
-        val bos = ByteArrayOutputStream()
-        YuvImage(out, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 60, bos)
-        return bos.toByteArray()
-    }
-
     @Suppress("DEPRECATION")
     private fun startSession(d: CameraDevice, r: ImageReader) {
         try {
-            d.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
+            val ps = try { producer?.surface } catch (e: Exception) { null }
+            previewSurface = ps
+            val outs = if (ps != null) listOf(ps, r.surface) else listOf(r.surface)
+            d.createCaptureSession(outs, object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
                     if (closed) return
                     session = s
@@ -417,6 +400,7 @@ class CameraMeter(
         try {
             val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
             b.addTarget(r.surface)
+            previewSurface?.let { b.addTarget(it) }
             b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, 0)
@@ -458,8 +442,6 @@ class CameraMeter(
         val now = System.currentTimeMillis()
         if (now - lastEmit < 120) return
         lastEmit = now
-        val jpeg = pendingJpeg
-        pendingJpeg = null
         onReading(
             mapOf(
                 "source" to "camera",
@@ -471,7 +453,10 @@ class CameraMeter(
                 "target" to yTarget,
                 "orientation" to sensorOrientation,
                 "display" to displayRotation,
-                "jpeg" to jpeg,
+                "texture" to (producer?.id() ?: -1L),
+                "handles" to (producer?.handlesCropAndRotation() ?: false),
+                "pw" to previewSize.width,
+                "ph" to previewSize.height,
             )
         )
     }
@@ -481,6 +466,7 @@ class CameraMeter(
         try { session?.close() } catch (e: Exception) {}
         try { device?.close() } catch (e: Exception) {}
         try { reader?.close() } catch (e: Exception) {}
+        try { producer?.release() } catch (e: Exception) {}
         thread.quitSafely()
     }
 

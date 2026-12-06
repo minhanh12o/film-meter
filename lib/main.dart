@@ -50,7 +50,7 @@ class _ShellState extends State<Shell> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(index: _tab, children: [
-        _tab == 0 ? const MeterScreen() : const SizedBox.shrink(),
+        MeterScreen(active: _tab == 0),
         const ToolsScreen(),
         const CalibrateScreen(),
       ]),

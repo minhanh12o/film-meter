@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,7 +12,9 @@ import '../widgets.dart';
 const _modeNames = ['Điểm', 'Vùng giữa', 'Trung bình'];
 
 class MeterScreen extends StatefulWidget {
-  const MeterScreen({super.key});
+  /// Đang hiện trên màn hình: chỉ bật camera khi true.
+  final bool active;
+  const MeterScreen({super.key, this.active = true});
   @override
   State<MeterScreen> createState() => _MeterScreenState();
 }
@@ -21,8 +22,10 @@ class MeterScreen extends StatefulWidget {
 class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
   StreamSubscription<Reading>? _sub;
   Reading? _live;
-  Uint8List? _frame;
+  int _texture = -1;
+  bool _handles = false;
   int _orientation = 90;
+  int? _snapIdx; // nấc đang hiện, giữ lại khi số đo chỉ dao động quanh ranh giới
   String? _error;
   bool _held = false;
   double? _ema; // EV làm mượt
@@ -48,11 +51,24 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
   }
 
   @override
+  void didUpdateWidget(MeterScreen old) {
+    super.didUpdateWidget(old);
+    if (old.active != widget.active) {
+      if (widget.active) {
+        _restart();
+      } else {
+        _sub?.cancel();
+        _sub = null;
+      }
+    }
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.paused) {
       _sub?.cancel();
       _sub = null;
-    } else if (s == AppLifecycleState.resumed && _sub == null) {
+    } else if (s == AppLifecycleState.resumed && _sub == null && widget.active) {
       _restart();
     }
   }
@@ -61,12 +77,14 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     _sub?.cancel();
     _sub = null;
     _live = null;
-    _frame = null;
+    _texture = -1;
+    _snapIdx = null;
     _error = null;
     _held = false;
     _ema = null;
     _shown = null;
-    if (app.source == Source.manual) {
+    _snapIdx = null;
+    if (app.source == Source.manual || !widget.active) {
       setState(() {});
       return;
     }
@@ -84,20 +102,25 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
 
   void _onReading(Reading r) {
     if (!mounted || _held) return;
-    setState(() {
-      _live = r;
-      _error = null;
-      if (r.jpeg != null) {
-        _frame = r.jpeg;
-        _orientation = r.orientation;
-      }
-      if (!r.reliable && _ema != null && r.note.contains('đang chỉnh')) return;
+    var changed = _error != null || r.texture != _texture || r.handlesRotation != _handles || r.orientation != _orientation;
+    if ((_live?.note ?? '') != r.note || (_live?.reliable ?? true) != r.reliable) changed = true;
+    _live = r;
+    _error = null;
+    _texture = r.texture;
+    _handles = r.handlesRotation;
+    _orientation = r.orientation;
+    // Khi camera còn đang tự chỉnh sáng thì chưa lấy số (trừ lần đầu).
+    if (r.reliable || _ema == null || r.note.isNotEmpty) {
       final e = _ema;
       final next = e == null || (r.ev100 - e).abs() > 2 ? r.ev100 : e + 0.3 * (r.ev100 - e);
       _ema = next;
       final s = _shown;
-      if (s == null || (next - s).abs() >= 0.12) _shown = next;
-    });
+      if (s == null || (next - s).abs() >= 0.12) {
+        _shown = next;
+        changed = true;
+      }
+    }
+    if (changed) setState(() {});
   }
 
   double? get _rawEv {
@@ -134,6 +157,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     setRegion(app.regionX, app.regionY, app.regionSize);
     _ema = null;
     _shown = null;
+    _snapIdx = null;
     HapticFeedback.selectionClick();
   }
 
@@ -148,6 +172,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     setRegion(sx, sy, app.regionSize);
     _ema = null;
     _shown = null;
+    _snapIdx = null;
   }
 
   Future<void> _pickSource() async {
@@ -317,7 +342,8 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     if (app.source == Source.camera) {
       return Stack(fit: StackFit.expand, children: [
         Viewfinder(
-          jpeg: _frame,
+          texture: _texture,
+          handlesRotation: _handles,
           orientation: _orientation,
           mode: app.meterMode,
           spotX: app.spotX,
@@ -408,14 +434,16 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
           big = formatLong(t);
           sub = 'Phơi Bulb';
         } else {
-          final sn = snapTo(shutterScale(app.step), t);
-          big = sn.value.label;
+          final scale = shutterScale(app.step);
+          final sn = _stable(scale, t);
+          big = scale[sn.index].label;
           if (sn.below) warn = 'Dư sáng: không có tốc độ đủ nhanh. Khép khẩu hoặc dùng kính ND.';
         }
         if (t > 1) sub = 'Bù tương hỗ: phơi ${formatLong(Exposure.reciprocity(t, app.reciprocityP))}';
       } else {
-        final sn = snapTo(apertureScale(app.step), Exposure.apertureFor(evs, app.shutter));
-        big = 'f/${_comma(sn.value.label)}';
+        final scale = apertureScale(app.step);
+        final sn = _stable(scale, Exposure.apertureFor(evs, app.shutter));
+        big = 'f/${_comma(scale[sn.index].label)}';
         if (sn.below) warn = 'Thiếu sáng: cần khẩu lớn hơn f/1. Giảm tốc độ.';
         if (sn.above) warn = 'Dư sáng: cần khép hơn f/32. Tăng tốc độ hoặc dùng kính ND.';
       }
@@ -429,10 +457,24 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Label(apPri ? 'Tốc độ' : 'Khẩu'),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(big, style: arch(112, weight: 700, width: 62, height: 0.9).copyWith(letterSpacing: -2)),
+              SizedBox(
+                height: 104,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, if (cur != null) cur]),
+                  transitionBuilder: (child, a) => FadeTransition(
+                    opacity: a,
+                    child: SlideTransition(position: Tween(begin: const Offset(0, 0.12), end: Offset.zero).animate(a), child: child),
+                  ),
+                  child: FittedBox(
+                    key: ValueKey(big),
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(big, style: arch(112, weight: 700, width: 62, height: 0.9).copyWith(letterSpacing: -2)),
+                  ),
+                ),
               ),
             ]),
           ),
@@ -440,15 +482,49 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
             padding: const EdgeInsets.only(bottom: 6, left: 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               const Label('EV'),
-              Text(ev == null ? '—' : _comma(ev.toStringAsFixed(1)), style: arch(30, weight: 600, width: 75)),
+              ev == null
+                  ? Text('—', style: arch(30, weight: 600, width: 75))
+                  : TweenAnimationBuilder<double>(
+                      tween: Tween(end: ev),
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeOutCubic,
+                      builder: (c, v, _) => Text(_comma(v.toStringAsFixed(1)), style: arch(30, weight: 600, width: 75)),
+                    ),
             ]),
           ),
         ]),
-        if (sub != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(sub, style: arch(14, weight: 600))),
-        if (warn != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(warn, style: arch(14, color: kWarn))),
-        if (note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(note, style: arch(14, color: _error != null ? kWarn : kMuted))),
+        // Dòng trạng thái luôn giữ chỗ cố định: chữ hiện / ẩn không làm các hàng bên dưới nhảy.
+        SizedBox(
+          height: 40,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            layoutBuilder: (cur, prev) => Stack(alignment: Alignment.topLeft, children: [...prev, if (cur != null) cur]),
+            child: Padding(
+              key: ValueKey('${warn ?? ''}|${note}|${sub ?? ''}'),
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                warn ?? (note.isNotEmpty ? note : (sub ?? '')),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: arch(14, weight: warn == null && note.isEmpty ? 600 : 400, color: warn != null || _error != null ? kWarn : (note.isNotEmpty ? kMuted : kText)),
+              ),
+            ),
+          ),
+        ),
       ]),
     );
+  }
+
+  /// Làm tròn về nấc, nhưng giữ nấc cũ nếu số đo mới vẫn còn gần nó (tránh nhảy qua lại 1/13 ↔ 1/15).
+  Snap _stable(List<ScaleValue> scale, double v) {
+    final sn = snapTo(scale, v);
+    final prev = _snapIdx;
+    if (prev != null && prev < scale.length && (log2(v / scale[prev].exact)).abs() < app.step.stop / 2 + 0.1) {
+      _snapIdx = prev;
+      return Snap(scale[prev], prev, sn.below, sn.above);
+    }
+    _snapIdx = sn.index;
+    return sn;
   }
 
   Widget _values() {
@@ -597,7 +673,8 @@ class _PhoneFront extends StatelessWidget {
 
 /// Khung ngắm tràn mép (cắt cho đầy khung). Chạm để chọn điểm đo.
 class Viewfinder extends StatelessWidget {
-  final Uint8List? jpeg;
+  final int texture;
+  final bool handlesRotation;
   final int orientation; // độ cần xoay ảnh theo chiều kim đồng hồ
   final int mode;
   final double spotX;
@@ -606,7 +683,8 @@ class Viewfinder extends StatelessWidget {
   final void Function(double sx, double sy) onTap;
   const Viewfinder({
     super.key,
-    required this.jpeg,
+    required this.texture,
+    required this.handlesRotation,
     required this.orientation,
     required this.mode,
     required this.spotX,
@@ -667,18 +745,25 @@ class Viewfinder extends StatelessWidget {
           },
           child: Stack(children: [
             Positioned.fill(child: Container(color: const Color(0xFF1A1A1A))),
-            if (jpeg != null)
+            if (texture < 0) Center(child: Text('Đang mở camera sau…', style: arch(14, color: const Color(0xFFBBBBBB)))),
+            if (texture >= 0)
               Positioned(
                 left: ox,
                 top: oy,
                 width: dw,
                 height: dh,
-                child: RotatedBox(quarterTurns: _q, child: Image.memory(jpeg!, gaplessPlayback: true, fit: BoxFit.fill)),
-              )
-            else
-              Center(child: Text('Đang mở camera sau…', style: arch(14, color: const Color(0xFFBBBBBB)))),
+                child: RotatedBox(
+                  quarterTurns: handlesRotation ? 0 : _q,
+                  child: Texture(textureId: texture, filterQuality: FilterQuality.low),
+                ),
+              ),
             Positioned.fill(
-              child: CustomPaint(painter: _FinderPainter(ox + cu * dw, oy + cv * dh, size * dw, size * dh, mode, held)),
+              child: TweenAnimationBuilder<Offset>(
+                tween: Tween(end: Offset(ox + cu * dw, oy + cv * dh)),
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                builder: (c, p, _) => CustomPaint(painter: _FinderPainter(p.dx, p.dy, size * dw, size * dh, mode, held)),
+              ),
             ),
           ]),
         );

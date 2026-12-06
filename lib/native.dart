@@ -14,9 +14,10 @@ class Reading {
   final bool reliable;
   final String note;
   final double? lux;
-  final Uint8List? jpeg; // ảnh khung ngắm (chỉ camera)
+  final int texture; // id khung ngắm (Texture) của camera, -1 nếu chưa có
+  final bool handlesRotation; // Flutter đã tự xoay khung ngắm cho đứng thẳng
   final int orientation; // góc cần xoay ảnh khung ngắm theo chiều kim đồng hồ để đứng thẳng
-  const Reading(this.ev100, this.reliable, this.note, {this.lux, this.jpeg, this.orientation = 90});
+  const Reading(this.ev100, this.reliable, this.note, {this.lux, this.texture = -1, this.handlesRotation = false, this.orientation = 90});
 }
 
 /// [x], [y]: tâm vùng đo theo ảnh cảm biến (0–1); [size]: cạnh vùng đo (≥ 1 = cả khung).
@@ -59,10 +60,10 @@ Reading? _parse(Map<String, dynamic> m) {
     reliable = false;
     note = 'Quá tối cho camera';
   }
-  if (ae == 1) note = note.isEmpty ? 'Camera đang chỉnh sáng…' : note; // SEARCHING
-  final jpeg = m['jpeg'];
   return Reading(ev, reliable && ae != 1, note,
-      jpeg: jpeg is Uint8List ? jpeg : null, orientation: (((m['orientation'] as num?)?.toInt() ?? 90) - ((m['display'] as num?)?.toInt() ?? 0) + 360) % 360);
+      texture: (m['texture'] as num?)?.toInt() ?? -1,
+      handlesRotation: m['handles'] == true,
+      orientation: (((m['orientation'] as num?)?.toInt() ?? 90) - ((m['display'] as num?)?.toInt() ?? 0) + 360) % 360);
 }
 
 Future<bool> openUrl(String url) async {
