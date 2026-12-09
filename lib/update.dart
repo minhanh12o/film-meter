@@ -8,7 +8,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Phiên bản hiển thị (đổi khi ra bản mới: 0.1 → 0.2 …).
-const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.6.1');
+const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.7');
 
 /// Số bản do GitHub Actions gắn khi build.
 const kBuild = int.fromEnvironment('BUILD', defaultValue: 0);

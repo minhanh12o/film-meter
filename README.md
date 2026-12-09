@@ -6,7 +6,11 @@ Máy đo sáng cho máy ảnh phim và máy quay phim, chạy trên Android. Gia
 
 Mỗi lần có code mới trên nhánh `main`, GitHub tự build. File `FilmMeter-<số>.apk` nằm ở mục **Releases**: tải về điện thoại, mở để cài (cho phép "cài ứng dụng không rõ nguồn gốc" nếu máy hỏi). Khi có bản mới, app tự báo lúc mở.
 
-## Bản 0.6.1 (mới)
+## Bản 0.7 (mới)
+
+- Icon mới: vòng ngắm đo điểm trên nền đỏ gạch, dạng icon thích ứng (adaptive) nên hợp mọi kiểu bo góc của Android, có cả bản đơn sắc cho Android 13 trở lên.
+
+## Bản 0.6.1
 
 - Rút gọn dòng bản quyền: © Film Garden, Film Meter thuộc sở hữu của Film Garden.
 
