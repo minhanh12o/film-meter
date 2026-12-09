@@ -252,6 +252,9 @@ class CameraMeter(
     private var maxAe = 0
     private var sensorOrientation = 90
     @Volatile private var lumaLinear = -1.0
+    // Ghép đúng khung: độ sáng ảnh và thông số phơi sáng của CÙNG một khung (theo dấu thời gian cảm biến).
+    private val lumaByTs = java.util.LinkedHashMap<Long, Double>()
+    private val resByTs = java.util.LinkedHashMap<Long, TotalCaptureResult>()
     @Volatile private var closed = false
     @Volatile private var rx = cx
     @Volatile private var ry = cy
@@ -371,7 +374,15 @@ class CameraMeter(
             }
             y += step
         }
-        if (n > 0) lumaLinear = sum / n
+        if (n > 0) {
+            lumaLinear = sum / n
+            val ts = img.timestamp
+            val res = resByTs.remove(ts)
+            if (res != null) emit(res, lumaLinear) else {
+                lumaByTs[ts] = lumaLinear
+                while (lumaByTs.size > 8) lumaByTs.remove(lumaByTs.keys.first())
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -429,18 +440,27 @@ class CameraMeter(
 
     private fun onResult(res: TotalCaptureResult) {
         if (closed) return
+        val ts = res.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        val l = lumaByTs.remove(ts)
+        if (l != null) emit(res, l) else {
+            resByTs[ts] = res
+            while (resByTs.size > 8) resByTs.remove(resByTs.keys.first())
+        }
+    }
+
+    private fun emit(res: TotalCaptureResult, l: Double) {
+        if (closed) return
         val tNs = res.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return
         val iso = res.get(CaptureResult.SENSOR_SENSITIVITY) ?: return
         var boost = 100
         if (Build.VERSION.SDK_INT >= 24) boost = res.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100
         val aperture = res.get(CaptureResult.LENS_APERTURE) ?: defaultAperture
         val ae = res.get(CaptureResult.CONTROL_AE_STATE) ?: -1
-        val l = lumaLinear
         if (ae == CaptureResult.CONTROL_AE_STATE_CONVERGED && l > 0.01 && l < 0.6) {
             yTarget = yTarget * 0.9 + l * 0.1
         }
         val now = System.currentTimeMillis()
-        if (now - lastEmit < 120) return
+        if (now - lastEmit < 50) return
         lastEmit = now
         onReading(
             mapOf(

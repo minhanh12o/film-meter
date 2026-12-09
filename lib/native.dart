@@ -54,13 +54,14 @@ Reading? _parse(Map<String, dynamic> m) {
     }
     if (corr.abs() > 1.5) {
       reliable = false;
-      note = corr < 0 ? 'Quá tối cho camera' : 'Quá sáng cho camera';
+      // Camera đang tự chỉnh (ae == 1): khung này bị cháy / tối tạm thời, bỏ qua lặng lẽ.
+      if (ae != 1) note = corr < 0 ? 'Quá tối cho camera' : 'Quá sáng cho camera';
     }
   } else if (luma >= 0 && luma <= 0.0005) {
     reliable = false;
     note = 'Quá tối cho camera';
   }
-  return Reading(ev, reliable && ae != 1, note,
+  return Reading(ev, reliable, note,
       texture: (m['texture'] as num?)?.toInt() ?? -1,
       handlesRotation: m['handles'] == true,
       orientation: (((m['orientation'] as num?)?.toInt() ?? 90) - ((m['display'] as num?)?.toInt() ?? 0) + 360) % 360);

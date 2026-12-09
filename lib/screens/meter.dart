@@ -29,6 +29,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
   String? _error;
   bool _held = false;
   double? _ema; // EV làm mượt
+  final List<double> _recent = [];
   double? _shown; // EV đang hiện (chỉ đổi khi lệch đủ lớn, để số không nhảy)
   final _evCtl = TextEditingController();
   final _luxCtl = TextEditingController();
@@ -82,6 +83,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     _error = null;
     _held = false;
     _ema = null;
+    _recent.clear();
     _shown = null;
     _snapIdx = null;
     if (app.source == Source.manual || !widget.active) {
@@ -111,8 +113,15 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     _orientation = r.orientation;
     // Khi camera còn đang tự chỉnh sáng thì chưa lấy số (trừ lần đầu).
     if (r.reliable || _ema == null || r.note.isNotEmpty) {
+      // Trung vị 3 khung gần nhất để lọc nhiễu, rồi:
+      // ánh sáng đổi rõ (≥ 2/3 stop) → nhảy thẳng tới số mới, không đi qua các nấc ở giữa;
+      // dao động nhỏ → làm mượt nhẹ để số không rung.
+      _recent.add(r.ev100);
+      if (_recent.length > 3) _recent.removeAt(0);
+      final sorted = [..._recent]..sort();
+      final med = sorted[sorted.length ~/ 2];
       final e = _ema;
-      final next = e == null || (r.ev100 - e).abs() > 2 ? r.ev100 : e + 0.3 * (r.ev100 - e);
+      final next = e == null || (med - e).abs() >= 0.66 ? med : e + 0.5 * (med - e);
       _ema = next;
       final s = _shown;
       if (s == null || (next - s).abs() >= 0.12) {
@@ -156,6 +165,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     app.update((s) => s.meterMode = m);
     setRegion(app.regionX, app.regionY, app.regionSize);
     _ema = null;
+    _recent.clear();
     _shown = null;
     _snapIdx = null;
     HapticFeedback.selectionClick();
@@ -171,6 +181,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     HapticFeedback.selectionClick();
     setRegion(sx, sy, app.regionSize);
     _ema = null;
+    _recent.clear();
     _shown = null;
     _snapIdx = null;
   }
@@ -460,13 +471,13 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
               SizedBox(
                 height: 104,
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
+                  duration: const Duration(milliseconds: 90),
                   switchInCurve: Curves.easeOutCubic,
                   switchOutCurve: Curves.easeInCubic,
                   layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, if (cur != null) cur]),
                   transitionBuilder: (child, a) => FadeTransition(
                     opacity: a,
-                    child: SlideTransition(position: Tween(begin: const Offset(0, 0.12), end: Offset.zero).animate(a), child: child),
+                    child: SlideTransition(position: Tween(begin: const Offset(0, 0.05), end: Offset.zero).animate(a), child: child),
                   ),
                   child: FittedBox(
                     key: ValueKey(big),
@@ -486,7 +497,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
                   ? Text('—', style: arch(30, weight: 600, width: 75))
                   : TweenAnimationBuilder<double>(
                       tween: Tween(end: ev),
-                      duration: const Duration(milliseconds: 250),
+                      duration: const Duration(milliseconds: 100),
                       curve: Curves.easeOutCubic,
                       builder: (c, v, _) => Text(_comma(v.toStringAsFixed(1)), style: arch(30, weight: 600, width: 75)),
                     ),
@@ -519,7 +530,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
   Snap _stable(List<ScaleValue> scale, double v) {
     final sn = snapTo(scale, v);
     final prev = _snapIdx;
-    if (prev != null && prev < scale.length && (log2(v / scale[prev].exact)).abs() < app.step.stop / 2 + 0.1) {
+    if (prev != null && prev < scale.length && (log2(v / scale[prev].exact)).abs() < app.step.stop / 2 + 0.05) {
       _snapIdx = prev;
       return Snap(scale[prev], prev, sn.below, sn.above);
     }
@@ -760,7 +771,7 @@ class Viewfinder extends StatelessWidget {
             Positioned.fill(
               child: TweenAnimationBuilder<Offset>(
                 tween: Tween(end: Offset(ox + cu * dw, oy + cv * dh)),
-                duration: const Duration(milliseconds: 220),
+                duration: const Duration(milliseconds: 120),
                 curve: Curves.easeOutCubic,
                 builder: (c, p, _) => CustomPaint(painter: _FinderPainter(p.dx, p.dy, size * dw, size * dh, mode, held)),
               ),
