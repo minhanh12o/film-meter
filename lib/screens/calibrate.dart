@@ -207,6 +207,9 @@ class _CalibrateScreenState extends State<CalibrateScreen> {
             ]),
             const SizedBox(height: 20),
             const UpdateTile(),
+            const SizedBox(height: 12),
+            const AboutTile(),
+            const SizedBox(height: 24),
           ]),
         );
       },

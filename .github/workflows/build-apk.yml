@@ -102,7 +102,9 @@ jobs:
           flutter build apk --release --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }} --dart-define=VERSION=${{ env.APP_VERSION }} 2>&1 | tail -n 200 | tee -a ci.log
 
       - name: Đổi tên file APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk FilmMeter-${{ github.run_number }}.apk
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk FilmMeter-${{ github.run_number }}.apk
+          cp build/app/outputs/flutter-apk/app-release.apk FilmMeter.apk
 
       - name: Build bản cho Google Play (AAB, không tự cập nhật)
         run: |
@@ -121,6 +123,7 @@ jobs:
           body: ${{ github.event.head_commit.message }}
           files: |
             FilmMeter-${{ github.run_number }}.apk
+            FilmMeter.apk
             FilmMeter-${{ github.run_number }}-GooglePlay.aab
 
       - name: Lưu nhật ký build (để sửa lỗi)

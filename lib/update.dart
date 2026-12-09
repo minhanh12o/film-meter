@@ -8,7 +8,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Phiên bản hiển thị (đổi khi ra bản mới: 0.1 → 0.2 …).
-const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.5');
+const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.6');
 
 /// Số bản do GitHub Actions gắn khi build.
 const kBuild = int.fromEnvironment('BUILD', defaultValue: 0);
@@ -143,6 +143,44 @@ class _UpdateTileState extends State<UpdateTile> {
             child: const Text('Chính sách quyền riêng tư', style: TextStyle(decoration: TextDecoration.underline)),
           ),
         ]),
+      ]),
+    );
+  }
+}
+
+const kStoreUrl = 'https://filmgardenstore.com';
+
+/// Ô "Về chúng tôi": ai làm app và vì sao.
+class AboutTile extends StatelessWidget {
+  const AboutTile({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Box(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Label('Về chúng tôi'),
+        const SizedBox(height: 10),
+        Text('Làm bởi Film Garden', style: arch(22, weight: 700, width: 90, height: 1.1)),
+        const SizedBox(height: 10),
+        const Text(
+          'Film Meter là món quà Film Garden dành tặng cộng đồng chụp phim, miễn phí và không quảng cáo.',
+          style: TextStyle(fontSize: 14, height: 1.45),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Mỗi cuộn phim chỉ có vài chục khung hình, và khung nào cũng xứng đáng được phơi sáng đúng. '
+          'Mong app giúp bạn bớt một lần phải đoán, thêm một tấm ảnh ưng ý.',
+          style: TextStyle(fontSize: 14, height: 1.45, color: kMuted),
+        ),
+        const SizedBox(height: 6),
+        TextButton(
+          style: TextButton.styleFrom(padding: EdgeInsets.zero, foregroundColor: kRed),
+          onPressed: () => openUrl(kStoreUrl),
+          child: const Text('filmgardenstore.com'),
+        ),
+        const SizedBox(height: 10),
+        Container(height: 1, color: const Color(0x1A000000)),
+        const SizedBox(height: 10),
+        Text('© ${DateTime.now().year} Film Garden. Bảo lưu mọi quyền.', style: const TextStyle(fontSize: 12, color: kMuted)),
       ]),
     );
   }
