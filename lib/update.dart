@@ -8,7 +8,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Phiên bản hiển thị (đổi khi ra bản mới: 0.1 → 0.2 …).
-const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.6');
+const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.6.1');
 
 /// Số bản do GitHub Actions gắn khi build.
 const kBuild = int.fromEnvironment('BUILD', defaultValue: 0);
@@ -180,7 +180,7 @@ class AboutTile extends StatelessWidget {
         const SizedBox(height: 10),
         Container(height: 1, color: const Color(0x1A000000)),
         const SizedBox(height: 10),
-        Text('© ${DateTime.now().year} Film Garden. Bảo lưu mọi quyền.', style: const TextStyle(fontSize: 12, color: kMuted)),
+        Text('© ${DateTime.now().year} Film Garden. Film Meter thuộc sở hữu của Film Garden.', style: const TextStyle(fontSize: 12, color: kMuted)),
       ]),
     );
   }
