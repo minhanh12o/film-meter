@@ -6,7 +6,13 @@ Máy đo sáng cho máy ảnh phim và máy quay phim, chạy trên Android. Gia
 
 Mỗi lần có code mới trên nhánh `main`, GitHub tự build. File `FilmMeter-<số>.apk` nằm ở mục **Releases**: tải về điện thoại, mở để cài (cho phép "cài ứng dụng không rõ nguồn gốc" nếu máy hỏi). Khi có bản mới, app tự báo lúc mở.
 
-## Bản 0.7 (mới)
+## Bản 0.8 (mới, thử nghiệm)
+
+- Sổ ghi khung hình: tab Cuộn phim, mỗi cuộn có tên tự gõ, ISO, 24/27/36 kiểu. Nút Ghi khung ở màn đo lưu khẩu, tốc độ, bù sáng, ND, kính màu, giờ và nơi chụp (nếu bật). Chấm điểm sau khi tráng, ghi chú, chia sẻ bản tóm tắt hoặc bảng CSV. Chỉ lưu trên máy.
+- Đo màu ánh sáng: ước lượng nhiệt độ màu từ camera, gợi ý kính 85/80A… cho phim cân bằng đèn (T) hoặc ánh sáng ngày (D), tự cộng phần bù sáng của kính đang gắn.
+- Bảng "Có gì mới" hiện một lần sau khi cập nhật, nội dung lấy từ tab Tải app ở trang quản lý Film Garden.
+
+## Bản 0.7
 
 - Icon mới: vòng ngắm đo điểm trên nền đỏ gạch, dạng icon thích ứng (adaptive) nên hợp mọi kiểu bo góc của Android, có cả bản đơn sắc cho Android 13 trở lên.
 

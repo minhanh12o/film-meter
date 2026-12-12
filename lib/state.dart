@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'colortemp.dart';
 import 'exposure.dart';
 
 enum Source { camera, sensor, manual }
@@ -42,6 +43,8 @@ class AppState extends ChangeNotifier {
   double offsetSensor = 0;
   double manualEv = 12;
   List<TestPoint> tests = [];
+  FilmBalance film = FilmBalance.tungsten; // phim cân bằng đèn (T) hay ánh sáng ngày (D)
+  String colorFilter = ''; // kính lọc màu đang gắn, rỗng nếu không
 
   /// Số đo đang giữ (EV100 đã cộng độ lệch hiệu chỉnh) và số thô của nó.
   double? heldEv;
@@ -49,6 +52,18 @@ class AppState extends ChangeNotifier {
   Source? heldSource;
 
   int get iso => isoScale[isoIndex];
+
+  /// Số stop kính lọc màu đang gắn chặn bớt (app tự cộng vào kết quả đo).
+  double get filterStops => filterByName(colorFilter)?.stops ?? 0;
+
+  /// Đặt ISO gần nhất với số cho trước (dùng khi chọn cuộn phim).
+  void setIsoNearest(int v) {
+    var best = 0;
+    for (var i = 0; i < isoScale.length; i++) {
+      if ((isoScale[i] - v).abs() < (isoScale[best] - v).abs()) best = i;
+    }
+    isoIndex = best;
+  }
 
   /// Cạnh vùng đo (tỉ lệ khung): điểm ≈ 10%, vùng giữa 30%, trung bình = cả khung.
   double get regionSize => meterMode == 0 ? 0.1 : (meterMode == 1 ? 0.3 : 1.0);
@@ -75,6 +90,8 @@ class AppState extends ChangeNotifier {
     offsetCamera = p.getDouble('offCam') ?? 0;
     offsetSensor = p.getDouble('offSen') ?? 0;
     manualEv = p.getDouble('manualEv') ?? 12;
+    film = (p.getString('film') ?? 'T') == 'D' ? FilmBalance.daylight : FilmBalance.tungsten;
+    colorFilter = p.getString('cfilt') ?? '';
     final raw = p.getString('tests');
     if (raw != null) {
       try {
@@ -104,6 +121,8 @@ class AppState extends ChangeNotifier {
     p.setDouble('offCam', offsetCamera);
     p.setDouble('offSen', offsetSensor);
     p.setDouble('manualEv', manualEv);
+    p.setString('film', film.short);
+    p.setString('cfilt', colorFilter);
     p.setString('tests', jsonEncode(tests.map((e) => e.toJson()).toList()));
   }
 

@@ -17,7 +17,8 @@ class Reading {
   final int texture; // id khung ngắm (Texture) của camera, -1 nếu chưa có
   final bool handlesRotation; // Flutter đã tự xoay khung ngắm cho đứng thẳng
   final int orientation; // góc cần xoay ảnh khung ngắm theo chiều kim đồng hồ để đứng thẳng
-  const Reading(this.ev100, this.reliable, this.note, {this.lux, this.texture = -1, this.handlesRotation = false, this.orientation = 90});
+  final double cct; // nhiệt độ màu ước lượng (K) của ánh sáng, 0 nếu chưa có
+  const Reading(this.ev100, this.reliable, this.note, {this.lux, this.texture = -1, this.handlesRotation = false, this.orientation = 90, this.cct = 0});
 }
 
 /// [x], [y]: tâm vùng đo theo ảnh cảm biến (0–1); [size]: cạnh vùng đo (≥ 1 = cả khung).
@@ -64,6 +65,7 @@ Reading? _parse(Map<String, dynamic> m) {
   return Reading(ev, reliable, note,
       texture: (m['texture'] as num?)?.toInt() ?? -1,
       handlesRotation: m['handles'] == true,
+      cct: (m['cct'] as num?)?.toDouble() ?? 0,
       orientation: (((m['orientation'] as num?)?.toInt() ?? 90) - ((m['display'] as num?)?.toInt() ?? 0) + 360) % 360);
 }
 
@@ -103,5 +105,25 @@ Future<String> installApk(String url, String name) async {
     return (await _method.invokeMethod<String>('installApk', {'url': url, 'name': name})) ?? 'lỗi';
   } catch (e) {
     return '$e';
+  }
+}
+
+/// Mở bảng chia sẻ của Android với một đoạn chữ.
+Future<bool> shareText(String title, String text) async {
+  try {
+    return (await _method.invokeMethod<bool>('shareText', {'title': title, 'text': text})) ?? false;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Vị trí hiện tại (chỉ khi người dùng bật lưu vị trí). Trả null nếu không lấy được.
+Future<({double lat, double lng})?> currentLocation() async {
+  try {
+    final m = await _method.invokeMethod<Map>('location');
+    if (m == null) return null;
+    return (lat: (m['lat'] as num).toDouble(), lng: (m['lng'] as num).toDouble());
+  } catch (_) {
+    return null;
   }
 }

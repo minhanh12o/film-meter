@@ -3,11 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../colortemp.dart';
 import '../exposure.dart';
 import '../native.dart';
+import '../rolls.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'rolls.dart';
 
 const _modeNames = ['Điểm', 'Vùng giữa', 'Trung bình'];
 
@@ -33,6 +36,9 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
   double? _shown; // EV đang hiện (chỉ đổi khi lệch đủ lớn, để số không nhảy)
   final _evCtl = TextEditingController();
   final _luxCtl = TextEditingController();
+  double _cct = 0; // nhiệt độ màu đang hiện (K)
+  String _lastAp = ''; // khẩu và tốc độ đang hiện, để ghi vào sổ
+  String _lastSs = '';
 
   @override
   void initState() {
@@ -128,6 +134,10 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
         _shown = next;
         changed = true;
       }
+    }
+    if (r.cct > 0 && (r.cct - _cct).abs() >= 100) {
+      _cct = r.cct;
+      changed = true;
     }
     if (changed) setState(() {});
   }
@@ -288,7 +298,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: app,
+      listenable: Listenable.merge([app, rollStore]),
       builder: (context, _) {
         final ev = _ev;
         final h = MediaQuery.of(context).size.height;
@@ -297,13 +307,15 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
           children: [
             SizedBox(height: (h * 0.45).clamp(300.0, 440.0), child: _top()),
             _readout(ev),
+            if (app.source == Source.camera) _colorRow(),
             _values(),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
               child: Text('Chạm vào số để chọn, hoặc vuốt lên xuống để đổi từng nấc.', style: arch(13, color: kMuted, height: 1.45)),
             ),
+            _rollBar(ev),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
               child: Row(children: [
                 Expanded(
                   child: SizedBox(
@@ -438,7 +450,7 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     String? warn;
     final apPri = app.priority == Priority.aperture;
     if (ev != null) {
-      final evs = Exposure.evSettings(ev, app.iso.toDouble(), comp: app.comp, nd: app.nd);
+      final evs = Exposure.evSettings(ev, app.iso.toDouble(), comp: app.comp, nd: app.nd + app.filterStops);
       if (apPri) {
         final t = Exposure.shutterFor(evs, app.aperture);
         if (t > 32) {
@@ -450,11 +462,15 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
           big = scale[sn.index].label;
           if (sn.below) warn = 'Dư sáng: không có tốc độ đủ nhanh. Khép khẩu hoặc dùng kính ND.';
         }
+        _lastSs = big;
+        _lastAp = 'f/${snapTo(apertureScale(app.step), app.aperture).value.label}';
         if (t > 1) sub = 'Bù tương hỗ: phơi ${formatLong(Exposure.reciprocity(t, app.reciprocityP))}';
       } else {
         final scale = apertureScale(app.step);
         final sn = _stable(scale, Exposure.apertureFor(evs, app.shutter));
         big = 'f/${_comma(scale[sn.index].label)}';
+        _lastAp = 'f/${scale[sn.index].label}';
+        _lastSs = snapTo(shutterScale(app.step), app.shutter).value.label;
         if (sn.below) warn = 'Thiếu sáng: cần khẩu lớn hơn f/1. Giảm tốc độ.';
         if (sn.above) warn = 'Dư sáng: cần khép hơn f/32. Tăng tốc độ hoặc dùng kính ND.';
       }
@@ -536,6 +552,131 @@ class _MeterScreenState extends State<MeterScreen> with WidgetsBindingObserver {
     }
     _snapIdx = sn.index;
     return sn;
+  }
+
+  // ---------- Màu ánh sáng ----------
+  Widget _colorRow() {
+    final k = _cct;
+    final adv = k > 0 ? adviseFilter(k, app.film) : null;
+    final f = filterByName(app.colorFilter);
+    String tail;
+    if (adv == null) {
+      tail = 'Đang đo màu ánh sáng…';
+    } else if (f != null) {
+      tail = 'Đang gắn kính ${f.name}';
+    } else if (adv.filter == null) {
+      tail = 'Hợp phim ${app.film.short}';
+    } else {
+      tail = 'Phim ${app.film.short}: nên gắn ${adv.filter!.name}';
+    }
+    final warn = adv != null && f == null && adv.filter != null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 0),
+      child: Material(
+        color: kCard,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: _openColor,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+            child: Row(children: [
+              Container(width: 14, height: 14, decoration: BoxDecoration(color: _kelvinColor(k), shape: BoxShape.circle, border: Border.all(color: kLine))),
+              const SizedBox(width: 10),
+              Text(kelvinLabel(k), style: arch(15, weight: 700)),
+              const SizedBox(width: 8),
+              Expanded(child: Text(tail, maxLines: 1, overflow: TextOverflow.ellipsis, style: arch(14, weight: warn ? 600 : 400, color: warn ? kRed : kMuted))),
+              const Icon(Icons.chevron_right, size: 20, color: kMuted),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openColor() async {
+    HapticFeedback.selectionClick();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => ColorSheet(kelvinOf: () => _cct),
+    );
+  }
+
+  // ---------- Sổ ghi khung hình ----------
+  Widget _rollBar(double? ev) {
+    final r = rollStore.active;
+    if (r == null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+        child: Row(children: [
+          Expanded(child: Text('Chưa mở cuộn phim nào để ghi khung.', style: arch(14, color: kMuted))),
+          TextButton(
+            onPressed: () => showNewRollSheet(context),
+            style: TextButton.styleFrom(foregroundColor: kText),
+            child: Text('Mở cuộn mới', style: arch(15, weight: 700).copyWith(decoration: TextDecoration.underline)),
+          ),
+        ]),
+      );
+    }
+    final full = r.left == 0;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+        decoration: BoxDecoration(border: Border.all(color: kLine), borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: arch(15, weight: 700)),
+              const SizedBox(height: 2),
+              Text(full ? 'ISO ${r.iso} · đã hết ${r.exposures} kiểu' : 'ISO ${r.iso} · kiểu ${r.nextNo}/${r.exposures} · còn ${r.left}',
+                  style: arch(13, color: full || r.left <= 3 ? kRed : kMuted, weight: full || r.left <= 3 ? 600 : 400)),
+            ]),
+          ),
+          SizedBox(
+            height: 44,
+            child: FilledButton(
+              onPressed: ev == null ? null : () => _logFrame(r, ev),
+              style: FilledButton.styleFrom(backgroundColor: kRed, foregroundColor: Colors.white, shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(horizontal: 18)),
+              child: Text('Ghi khung', style: arch(15, weight: 700, color: Colors.white)),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _logFrame(Roll r, double ev) async {
+    HapticFeedback.mediumImpact();
+    final f = Frame(
+      no: r.nextNo,
+      aperture: _lastAp,
+      shutter: _lastSs,
+      ev: ev,
+      comp: app.comp,
+      nd: app.nd,
+      filter: app.colorFilter,
+      kelvin: app.source == Source.camera && _cct > 0 ? ((_cct / 100).round() * 100) : 0,
+      source: app.source.name,
+      at: DateTime.now().millisecondsSinceEpoch,
+    );
+    rollStore.addFrame(r, f);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text('Đã ghi kiểu ${f.no}: ${_comma(f.aperture)} · ${f.shutter}${r.left == 0 ? ' · hết cuộn' : ''}'),
+      duration: const Duration(seconds: 3),
+      action: SnackBarAction(label: 'Hoàn tác', onPressed: () => rollStore.deleteFrame(r, f)),
+    ));
+    if (rollStore.saveLocation) {
+      final loc = await currentLocation();
+      if (loc != null && r.frames.contains(f)) {
+        f.lat = loc.lat;
+        f.lng = loc.lng;
+        rollStore.changed();
+      }
+    }
   }
 
   Widget _values() {
@@ -819,4 +960,124 @@ class _FinderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FinderPainter o) => o.cx != cx || o.cy != cy || o.rw != rw || o.rh != rh || o.mode != mode || o.held != held;
+}
+
+/// Màu chấm tròn gần đúng với nhiệt độ màu (để nhìn nhanh vàng hay trắng).
+Color _kelvinColor(double k) {
+  if (k <= 0) return kCard;
+  if (k < 2600) return const Color(0xFFFF9A3C);
+  if (k < 3600) return const Color(0xFFFFB866);
+  if (k < 4500) return const Color(0xFFFFD9A8);
+  if (k < 6200) return const Color(0xFFFFF6EA);
+  if (k < 7500) return const Color(0xFFDDE8FF);
+  return const Color(0xFFBFD3FF);
+}
+
+/// Bảng "Màu ánh sáng": nhiệt độ màu, chọn loại phim, gợi ý và chọn kính lọc màu.
+class ColorSheet extends StatefulWidget {
+  final double Function() kelvinOf;
+  const ColorSheet({super.key, required this.kelvinOf});
+  @override
+  State<ColorSheet> createState() => _ColorSheetState();
+}
+
+class _ColorSheetState extends State<ColorSheet> {
+  Timer? _t;
+  double _k = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _k = widget.kelvinOf();
+    _t = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      final k = widget.kelvinOf();
+      if ((k - _k).abs() >= 100 && mounted) setState(() => _k = k);
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: app,
+      builder: (context, _) {
+        final adv = _k > 0 ? adviseFilter(_k, app.film) : null;
+        final cur = filterByName(app.colorFilter);
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Label('Màu ánh sáng'),
+              const SizedBox(height: 6),
+              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                Container(width: 26, height: 26, decoration: BoxDecoration(color: _kelvinColor(_k), shape: BoxShape.circle, border: Border.all(color: kLine))),
+                const SizedBox(width: 12),
+                Text(kelvinLabel(_k), style: arch(44, weight: 700, width: 70)),
+              ]),
+              const SizedBox(height: 4),
+              Text(_k > 0 ? lightName(_k) : 'Chĩa camera vào cảnh để đo.', style: arch(16, weight: 600)),
+              const SizedBox(height: 18),
+              const Label('Phim đang lắp'),
+              const SizedBox(height: 8),
+              ChoiceRow<FilmBalance>(
+                values: FilmBalance.values,
+                selected: app.film,
+                label: (f) => f == FilmBalance.tungsten ? 'Cân bằng đèn (T)' : 'Ánh sáng ngày (D)',
+                onChanged: (f) => app.update((s) => s.film = f),
+              ),
+              const SizedBox(height: 16),
+              if (adv != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(14)),
+                  child: Text(adv.text, style: arch(15, height: 1.45, weight: 500)),
+                ),
+              const SizedBox(height: 18),
+              const Label('Kính lọc màu đang gắn'),
+              const SizedBox(height: 4),
+              Text('Chọn kính bạn đã gắn, app sẽ tự mở thêm sáng cho kính đó.', style: arch(13, color: kMuted, height: 1.4)),
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                _chip('Không gắn', app.colorFilter.isEmpty, () => app.update((s) => s.colorFilter = '')),
+                for (final f in kColorFilters)
+                  _chip('${f.name}${adv?.filter?.name == f.name ? ' · gợi ý' : ''}', app.colorFilter == f.name, () => app.update((s) => s.colorFilter = f.name)),
+              ]),
+              if (cur != null) ...[
+                const SizedBox(height: 12),
+                Text('Đã cộng thêm ${_stopTxt(cur.stops)} stop cho kính ${cur.name} vào kết quả đo.', style: arch(13, color: kMuted)),
+              ],
+              const SizedBox(height: 16),
+              Text('Điện thoại chỉ ước lượng màu ánh sáng, có thể lệch vài trăm K. Đủ để biết ánh sáng vàng hay trắng và chọn kính, không thay được máy đo màu chuyên dụng.',
+                  style: arch(12.5, color: kMuted, height: 1.45)),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _chip(String text, bool on, VoidCallback tap) => InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          tap();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(color: on ? kText : kBg, borderRadius: BorderRadius.circular(999), border: Border.all(color: on ? kText : kLine)),
+          child: Text(text, style: arch(14, weight: 600, color: on ? kBg : kText)),
+        ),
+      );
+}
+
+String _stopTxt(double s) {
+  final n = (s * 3).round();
+  if (n % 3 == 0) return '${n ~/ 3}';
+  return n < 3 ? '$n/3' : '${n ~/ 3} ${n % 3}/3';
 }

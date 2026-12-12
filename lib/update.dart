@@ -5,10 +5,11 @@ import 'package:flutter/material.dart';
 
 import 'native.dart';
 import 'theme.dart';
+import 'whatsnew.dart';
 import 'widgets.dart';
 
 /// Phiên bản hiển thị (đổi khi ra bản mới: 0.1 → 0.2 …).
-const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.7');
+const kVersion = String.fromEnvironment('VERSION', defaultValue: '0.8');
 
 /// Số bản do GitHub Actions gắn khi build.
 const kBuild = int.fromEnvironment('BUILD', defaultValue: 0);
@@ -60,14 +61,20 @@ Future<UpdateInfo?> checkUpdate() async {
   }
 }
 
-Future<void> showUpdateDialog(BuildContext context, UpdateInfo u) {
+Future<void> showUpdateDialog(BuildContext context, UpdateInfo u) async {
+  // Nội dung "Có gì mới" do shop viết ở trang quản lý; không có thì dùng ghi chú của bản build.
+  final n = await fetchNotes(u.build);
+  if (!context.mounted) return;
+  final body = n != null
+      ? [if (n.title.isNotEmpty) n.title, for (final it in n.items) '• ${it.$1}'].join('\n')
+      : u.notes.split('\n').where((l) => l.trim().isNotEmpty && !l.startsWith('Co-Authored') && !l.startsWith('Claude-Session')).take(6).join('\n');
   return showDialog<void>(
     context: context,
     builder: (c) => AlertDialog(
       backgroundColor: kCard,
-      title: Text('Có bản mới: ${u.name}'),
+      title: Text(n != null ? 'Có bản mới: Film Meter ${n.version}' : 'Có bản mới: ${u.name}'),
       content: SingleChildScrollView(
-          child: Text('Bạn đang dùng bản $kBuild.\n\n${u.notes.split('\n').where((l) => l.trim().isNotEmpty && !l.startsWith('Co-Authored') && !l.startsWith('Claude-Session')).take(8).join('\n')}')),
+          child: Text('$body\n\nCập nhật mất khoảng một phút, số đo, cài đặt và sổ ghi khung hình vẫn giữ nguyên.')),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c), child: const Text('Để sau')),
         FilledButton(

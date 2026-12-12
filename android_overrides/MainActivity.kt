@@ -72,6 +72,19 @@ class MainActivity : FlutterActivity() {
                     camera?.setRegion(x, y, size)
                     result.success(true)
                 }
+                "shareText" -> {
+                    try {
+                        val i = Intent(Intent.ACTION_SEND)
+                        i.type = "text/plain"
+                        i.putExtra(Intent.EXTRA_SUBJECT, call.argument<String>("title") ?: "Film Meter")
+                        i.putExtra(Intent.EXTRA_TEXT, call.argument<String>("text") ?: "")
+                        startActivity(Intent.createChooser(i, call.argument<String>("title") ?: "Chia se"))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
+                }
+                "location" -> getLocation(result)
                 "installApk" -> {
                     val url = call.argument<String>("url") ?: ""
                     val name = call.argument<String>("name") ?: "FilmMeter.apk"
@@ -123,8 +136,76 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // ---- Vi tri cho so ghi khung hinh: chi lay khi nguoi dung bat, khong gui di dau ----
+    private var locResult: MethodChannel.Result? = null
+
+    private fun getLocation(result: MethodChannel.Result) {
+        val perm = Manifest.permission.ACCESS_COARSE_LOCATION
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            locResult?.success(null)
+            locResult = result
+            requestPermissions(arrayOf(perm, Manifest.permission.ACCESS_FINE_LOCATION), REQ_LOC)
+            return
+        }
+        readLocation(result)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readLocation(result: MethodChannel.Result) {
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            var best: android.location.Location? = null
+            for (p in lm.getProviders(true)) {
+                val l = try { lm.getLastKnownLocation(p) } catch (e: Exception) { null } ?: continue
+                if (best == null || l.time > best.time) best = l
+            }
+            val b = best
+            if (b != null && System.currentTimeMillis() - b.time < 10 * 60 * 1000) {
+                result.success(mapOf("lat" to b.latitude, "lng" to b.longitude, "acc" to b.accuracy.toDouble()))
+                return
+            }
+            val prov = when {
+                lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) -> android.location.LocationManager.NETWORK_PROVIDER
+                lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) -> android.location.LocationManager.GPS_PROVIDER
+                else -> null
+            }
+            if (prov == null) { result.success(if (b != null) mapOf("lat" to b.latitude, "lng" to b.longitude, "acc" to b.accuracy.toDouble()) else null); return }
+            var done = false
+            val listener = object : android.location.LocationListener {
+                override fun onLocationChanged(l: android.location.Location) {
+                    if (done) return
+                    done = true
+                    lm.removeUpdates(this)
+                    result.success(mapOf("lat" to l.latitude, "lng" to l.longitude, "acc" to l.accuracy.toDouble()))
+                }
+                @Deprecated("old api") override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            lm.requestLocationUpdates(prov, 0L, 0f, listener, Looper.getMainLooper())
+            mainHandler.postDelayed({
+                if (!done) {
+                    done = true
+                    lm.removeUpdates(listener)
+                    result.success(if (b != null) mapOf("lat" to b.latitude, "lng" to b.longitude, "acc" to b.accuracy.toDouble()) else null)
+                }
+            }, 8000)
+        } catch (e: Exception) {
+            result.success(null)
+        }
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_LOC) {
+            val r = locResult
+            locResult = null
+            if (r != null) {
+                if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) readLocation(r) else r.success(null)
+            }
+            return
+        }
         if (requestCode == REQ_CAMERA && pendingStart) {
             pendingStart = false
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
@@ -224,6 +305,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQ_CAMERA = 41
+        private const val REQ_LOC = 42
     }
 }
 
@@ -262,6 +344,12 @@ class CameraMeter(
     private var yTarget = 0.18
     private var lastEmit = 0L
     private var defaultAperture = 1.8f
+    // Mau anh sang: ma tran mau cua cam bien (neu may co) de uoc luong nhiet do mau (K)
+    private var colorT1: FloatArray? = null
+    private var colorT2: FloatArray? = null
+    private var illum1 = 0
+    private var illum2 = 0
+    private var cctSmooth = 0.0
     private var previewSize = Size(1280, 960)
     private var previewSurface: Surface? = null
 
@@ -299,6 +387,12 @@ class CameraMeter(
             val ch = cm.getCameraCharacteristics(id)
             ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull()?.let { defaultAperture = it }
             sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            try {
+                colorT1 = ch.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1)?.let { m -> FloatArray(9) { i -> m.getElement(i % 3, i / 3).toFloat() } }
+                colorT2 = ch.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM2)?.let { m -> FloatArray(9) { i -> m.getElement(i % 3, i / 3).toFloat() } }
+                illum1 = ch.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1)?.toInt() ?: 0
+                illum2 = ch.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT2)?.toInt() ?: 0
+            } catch (e: Exception) {}
             active = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
             maxAe = ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
             val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
@@ -462,6 +556,8 @@ class CameraMeter(
         val now = System.currentTimeMillis()
         if (now - lastEmit < 50) return
         lastEmit = now
+        val k = estimateCct(res)
+        if (k > 0) cctSmooth = if (cctSmooth <= 0) k else cctSmooth * 0.85 + k * 0.15
         onReading(
             mapOf(
                 "source" to "camera",
@@ -477,7 +573,93 @@ class CameraMeter(
                 "handles" to (producer?.handlesCropAndRotation() ?: false),
                 "pw" to previewSize.width,
                 "ph" to previewSize.height,
+                "cct" to cctSmooth,
             )
+        )
+    }
+
+    /** Nhiet do mau uoc luong (K) cua anh sang dang chieu, 0 neu khong tinh duoc. */
+    private fun estimateCct(res: TotalCaptureResult): Double {
+        // Cach 1: diem trung tinh camera tu chon + ma tran mau cua cam bien (giong cach doc file DNG)
+        try {
+            val np = res.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT)
+            val t1 = colorT1
+            val t2 = colorT2
+            if (np != null && np.size == 3 && t1 != null) {
+                val n = DoubleArray(3) { np[it].toDouble() }
+                fun cctWith(m: FloatArray): Double {
+                    // m: XYZ -> camera. Can XYZ = inv(m) * n
+                    val inv = inv3(m) ?: return 0.0
+                    val x = inv[0] * n[0] + inv[1] * n[1] + inv[2] * n[2]
+                    val y = inv[3] * n[0] + inv[4] * n[1] + inv[5] * n[2]
+                    val z = inv[6] * n[0] + inv[7] * n[1] + inv[8] * n[2]
+                    val sum = x + y + z
+                    if (sum <= 0) return 0.0
+                    return mccamy(x / sum, y / sum)
+                }
+                val c1 = cctWith(t1)
+                if (t2 == null) return c1.takeIf { it in 1500.0..15000.0 } ?: 0.0
+                val c2 = cctWith(t2)
+                val k1 = illumK(illum1)
+                val k2 = illumK(illum2)
+                if (c1 <= 0 || c2 <= 0 || k1 <= 0 || k2 <= 0 || k1 == k2) return listOf(c1, c2).firstOrNull { it > 0 } ?: 0.0
+                // Noi suy theo nghich dao nhiet do mau giua 2 den chuan, lap 2 lan cho hoi tu
+                var est = (c1 + c2) / 2
+                repeat(2) {
+                    val w = ((1 / est - 1 / k2) / (1 / k1 - 1 / k2)).coerceIn(0.0, 1.0)
+                    val mix = FloatArray(9) { i -> (t1[i] * w + t2[i] * (1 - w)).toFloat() }
+                    val c = cctWith(mix)
+                    if (c > 0) est = c
+                }
+                if (est in 1500.0..15000.0) return est
+            }
+        } catch (e: Exception) {}
+        // Cach 2 (du phong): he so can bang trang cua camera. Kem chinh xac hon, chi de biet vang hay trang.
+        try {
+            val g = res.get(CaptureResult.COLOR_CORRECTION_GAINS) ?: return 0.0
+            val r = g.red.toDouble()
+            val b = g.blue.toDouble()
+            if (r <= 0 || b <= 0) return 0.0
+            val mired = 154.0 + 232.5 * kotlin.math.ln((b / r) / 1.2)
+            return (1e6 / mired.coerceIn(70.0, 550.0))
+        } catch (e: Exception) { return 0.0 }
+    }
+
+    private fun mccamy(x: Double, y: Double): Double {
+        val nn = (x - 0.3320) / (0.1858 - y)
+        return 449 * nn * nn * nn + 3525 * nn * nn + 6823.3 * nn + 5520.33
+    }
+
+    private fun illumK(code: Int): Double = when (code) {
+        17 -> 2856.0   // Den A (soi dot)
+        24 -> 3200.0   // ISO studio tungsten
+        23 -> 5003.0   // D50
+        20 -> 5503.0   // D55
+        21 -> 6504.0   // D65
+        22 -> 7504.0   // D75
+        1, 4, 9 -> 5500.0  // Anh sang ngay / den flash / troi dep
+        2 -> 4150.0    // Huynh quang
+        3 -> 3200.0    // Tungsten
+        10 -> 6500.0   // Troi may
+        11 -> 7500.0   // Bong ram
+        12 -> 6400.0   // cac loai den huynh quang
+        13 -> 5000.0
+        14 -> 4150.0
+        15 -> 3450.0
+        18 -> 4874.0   // Den B
+        19 -> 6774.0   // Den C
+        else -> 0.0
+    }
+
+    private fun inv3(m: FloatArray): DoubleArray? {
+        val a = DoubleArray(9) { m[it].toDouble() }
+        val det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6])
+        if (kotlin.math.abs(det) < 1e-12) return null
+        val d = 1 / det
+        return doubleArrayOf(
+            (a[4] * a[8] - a[5] * a[7]) * d, (a[2] * a[7] - a[1] * a[8]) * d, (a[1] * a[5] - a[2] * a[4]) * d,
+            (a[5] * a[6] - a[3] * a[8]) * d, (a[0] * a[8] - a[2] * a[6]) * d, (a[2] * a[3] - a[0] * a[5]) * d,
+            (a[3] * a[7] - a[4] * a[6]) * d, (a[1] * a[6] - a[0] * a[7]) * d, (a[0] * a[4] - a[1] * a[3]) * d,
         )
     }
 
