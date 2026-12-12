@@ -1,0 +1,39 @@
+# Phat hanh theo lenh tu trang quan ly Film Garden (tab Tai app).
+# Khi Minh Anh bam "Phat hanh" hoac den gio hen, sheet AppPhatHanh ghi "Cho phat hanh".
+# Workflow nay chay ~10 phut/lan, thay lenh thi chuyen ban build-N tu thu nghiem thanh ban chinh thuc,
+# dung quyen san co cua GitHub (khong can tao token rieng).
+name: Phat hanh theo lenh
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Hoi trang quan ly va phat hanh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API: https://script.google.com/macros/s/AKfycbwMDndgVAvjE7RwTAWAEdL9NKQdwZKOFKYI28B9TWWHTT1ao3Jz0a0LPwdO6pXHUfhMHg/exec
+        run: |
+          set -eu
+          j=$(curl -fsSL --max-time 90 "$API?action=getAppCanPhatHanh" || echo '{}')
+          b=$(printf '%s' "$j" | jq -r '.build // empty' 2>/dev/null || true)
+          case "$b" in ''|*[!0-9]*) echo "Khong co lenh phat hanh."; exit 0;; esac
+          rel=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/build-$b")
+          id=$(printf '%s' "$rel" | jq -r .id)
+          if [ "$(printf '%s' "$rel" | jq -r .prerelease)" = "true" ] || [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)" != "build-$b" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F prerelease=false -F draft=false -f make_latest=true > /dev/null
+            echo "Da phat hanh build-$b"
+          fi
+          curl -fsSL --max-time 90 "$API?action=getAppCanPhatHanh&xong=$b" || true
