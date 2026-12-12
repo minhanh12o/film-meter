@@ -121,6 +121,10 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: Film Meter ${{ env.APP_VERSION }} – bản ${{ github.run_number }}
           body: ${{ github.event.head_commit.message }}
+          # Ban moi build ra la ban THU NGHIEM: app va landing page chua thay.
+          # Bam Phat hanh o trang quan ly (tab Tai app) thi Apps Script moi chuyen thanh ban chinh thuc.
+          prerelease: true
+          make_latest: false
           files: |
             FilmMeter-${{ github.run_number }}.apk
             FilmMeter.apk
