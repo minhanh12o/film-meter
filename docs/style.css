@@ -25,3 +25,4 @@ th{font-weight:600}
 code{font-family:inherit;background:#f3f3f3;padding:1px 6px;border-radius:5px}
 .shot{width:100%;max-width:320px;border-radius:18px;border:1px solid var(--line);display:block;margin:16px 0}
 footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+.note{background:#f6f6f6;border-left:3px solid var(--red);padding:10px 14px;border-radius:0 8px 8px 0;font-size:15px}
